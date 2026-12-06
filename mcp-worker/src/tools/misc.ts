@@ -6,17 +6,14 @@ import { MAX_FILE_BYTES, SUBTREE_CTE, ToolDef, assertCanEdit, assertGoalInScope,
 export const miscTools: Record<string, ToolDef> = {
   upload_file: {
     description:
-      "Attach a file to a goal's resources (stored in R2, same as the app's file upload). " +
-      "Also posts a chat message so it shows up in the goal's thread. One file per call — " +
-      "call this once per file when sending multiple files. Max 25MB per file. Every file " +
-      "must ship with a caption explaining what it is — a bare file with no explanation is " +
-      "not useful to whoever opens the goal later.",
+      "ゴールのリソースにファイルを1つ添付する (アプリのファイル添付と同じ R2 に置く)。" +
+      "ゴールのスレッドにも添付したことを投稿する。1回に1ファイル、1ファイル25MBまで。説明 (caption) は必須。",
     schema: z.object({
-      goalId: z.string().min(1).describe("Goal (project) id to attach the file to"),
-      filename: z.string().min(1).describe("Original file name, e.g. 見積書.pdf"),
-      contentBase64: z.string().min(1).describe("Base64-encoded file bytes"),
-      mimeType: z.string().optional().describe("MIME type, e.g. application/pdf"),
-      caption: z.string().min(1).describe("Required: what this file is, shown next to it in the goal's resources (e.g. \"最新の見積書、税込\")"),
+      goalId: z.string().min(1).describe("添付先のゴール (プロジェクト) の id"),
+      filename: z.string().min(1).describe("元のファイル名 (例: 見積書.pdf)"),
+      contentBase64: z.string().min(1).describe("ファイルの中身を Base64 にしたもの"),
+      mimeType: z.string().optional().describe("MIME タイプ (例: application/pdf)"),
+      caption: z.string().min(1).describe("必須。何のファイルか。リソースでファイルの横に出る (例: 「最新の見積書、税込」)"),
     }),
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.goalId);

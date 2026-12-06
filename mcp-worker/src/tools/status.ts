@@ -120,9 +120,8 @@ export async function statusReport(env: Env, wsId: string, auth: McpAuth, who: s
 export const statusTools: Record<string, ToolDef> = {
   status_report: {
     description:
-      "「どうなってる」「今どう」「止まってるのある？」「俺の番は？」と聞かれたら呼ぶ。人の判断が要るタスクを4つに分けて、タスクの文脈 (上のゴール・現状・何が要るか) つきで返す: " +
-      "my_turn (現状の「ボール:」に本人の名前があるもの) / overdue (期限切れ) / stalled (進行中のまま24時間動かず止まっている) / closable (終わったと書いてある・手順や配下が全部済んだのに開いたまま)。" +
-      "返り値をそのまま貼らず、タスクごとに「何のタスクか・今どうなっているか・何を決めてほしいか」を1〜3行で出し、本人の答えをその場でこつこつに反映する。",
+      "人の判断が要るタスクを4つに分けて、タスクの文脈 (上のゴール・現状・何が要るか) つきで返す: " +
+      "my_turn (現状の「ボール:」に本人の名前があるもの) / overdue (期限切れ) / stalled (進行中のまま24時間動かず止まっている) / closable (終わったと書いてある・手順や配下が全部済んだのに開いたまま)。",
     schema: z.object({
       member: z.string().optional().describe("誰の分か。名前 (姓だけでも可) かメール。省略時は接続している本人"),
     }),

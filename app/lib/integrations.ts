@@ -219,7 +219,7 @@ export function connectorPrompt(c: Connector): string {
 
 // こつこつ自体を Claude Code に繋ぐ指示文。official = 当社ホスト版 (共通 URL + ブラウザでログイン)
 export function claudeCodeSetupPrompt(url: string, official: boolean): string {
-  const target = url || "<こつこつの 設定 → APIキー にある接続用URL>";
+  const target = url || "<こつこつの 設定 → AIと繋ぐ にある接続用URL>";
   return [
     "こつこつ (ゴールとタスクの管理ツール) を、この Claude Code に MCP で繋いでください。",
     "1. `claude mcp list` で kotsukotsu が既にあるか確かめる。あれば何も変えずに「設定済みです」と返して止まる",
@@ -235,7 +235,7 @@ export function claudeCodeSetupPrompt(url: string, official: boolean): string {
 // それ以外: キー入りURLを url に直接書く (ログイン画面を出さずに繋がる)
 export function codexSetupPrompt(url: string, official: boolean): string {
   if (official) {
-    const target = url || "<こつこつの 設定 → APIキー にある接続用URL>";
+    const target = url || "<こつこつの 設定 → AIと繋ぐ にある接続用URL>";
     return [
       "こつこつ (ゴールとタスクの管理ツール) を、この Codex に MCP で繋いでください。",
       "1. `codex mcp list` で kotsukotsu が既にあるか確かめる。あってログイン済み (Auth が OAuth) なら、何も変えずに「設定済みです」と返して止まる。あって未ログインなら `codex mcp login kotsukotsu` を実行して 2 の後半へ進む",
@@ -244,7 +244,7 @@ export function codexSetupPrompt(url: string, official: boolean): string {
       "4. 終わったら私に「Codex を開き直すと こつこつ のツールが使えます」と伝えて止まる",
     ].join("\n");
   }
-  const target = url || "<こつこつの 設定 → APIキー にある、あなた専用のキー入りURL>";
+  const target = url || "<こつこつの 設定 → AIと繋ぐ にある、あなた専用のキー入りURL>";
   return [
     "こつこつ (ゴールとタスクの管理ツール) を、この Codex に MCP で繋いでください。",
     "1. ~/.codex/config.toml に [mcp_servers.kotsukotsu] が既にあるか確かめる。あれば何も変えずに「設定済みです」と返して止まる",

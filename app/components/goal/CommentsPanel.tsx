@@ -8,9 +8,15 @@ import type { Member, ChatMessage } from "../../lib/db";
 import Linkified from "../Linkified";
 import AutoGrowTextarea from "../AutoGrowTextarea";
 import { I } from "./Icon";
+// 録画 (レコ) は当社ホスト版だけ。自社専用版ではリンクを出さない
+const recRecordUrl = (..._args: unknown[]): string | null => null;
 
-export function CommentsPanel({ goalId, comments, setComments, loadComments, me, members, assignees, suppressNextCommentScrollRef }: {
+export function CommentsPanel({ goalId, goalName, workspaceId, comments, setComments, loadComments, me, members, assignees, suppressNextCommentScrollRef }: {
   goalId: string;
+  /** 「画面を録る」(こつこつレコ) の題名の初期値 */
+  goalName?: string;
+  /** レコを使えるワークスペースか (もちもつだけ) を見るため */
+  workspaceId?: string | null;
   comments: ChatMessage[];
   setComments: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   loadComments: () => Promise<void>;
@@ -21,6 +27,9 @@ export function CommentsPanel({ goalId, comments, setComments, loadComments, me,
   suppressNextCommentScrollRef: MutableRefObject<boolean>;
 }) {
   const id = goalId;
+  // こつこつレコで録って、このタスクに付ける (2026-11-17)。使えない所では出さない。ホストはマウント後に読む
+  const [recUrl, setRecUrl] = useState<string | null>(null);
+  useEffect(() => { setRecUrl(recRecordUrl(window.location.host, workspaceId, goalId, goalName ?? "")); }, [workspaceId, goalId, goalName]);
   const [commentBody, setCommentBody] = useState("");
   const [sending, setSending] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -216,6 +225,19 @@ export function CommentsPanel({ goalId, comments, setComments, loadComments, me,
               placeholder="コメントを入力…(@で相手を指定、Shift+Enterで改行)"
               className="flex-1 min-w-0 bg-[var(--hover)] rounded-lg px-3 py-2 text-[14px] focus:outline-none"
             />
+            {recUrl && (
+              <a
+                href={recUrl}
+                target="_blank"
+                rel="noopener"
+                className="h-9 shrink-0 rounded-full px-3 flex items-center gap-1.5 text-[12px] font-bold text-white"
+                style={{ background: "#ef4444" }}
+                title="こつこつレコで画面を録って、このタスクのコメントとリソースに付ける"
+              >
+                <span className="w-2 h-2 rounded-full bg-white" />
+                画面を録る
+              </a>
+            )}
             <button
               onClick={submitComment}
               disabled={!commentBody.trim() || sending}

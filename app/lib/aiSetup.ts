@@ -8,7 +8,7 @@ const PLUGINS = ["claude-md-management", "skill-creator", "claude-code-setup"];
 const DEV_PLUGINS = ["commit-commands", "code-review"];
 
 export function setupAllPrompt(kotsukotsuUrl: string, official: boolean): string {
-  const url = kotsukotsuUrl || "<こつこつの 設定 → APIキー にある接続用URL>";
+  const url = kotsukotsuUrl || "<こつこつの 設定 → AIと繋ぐ にある接続用URL>";
   return [
     "こつこつで使う AI の道具を、この Claude Code にまとめて入れてください。",
     "",

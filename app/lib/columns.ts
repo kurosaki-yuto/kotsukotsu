@@ -106,16 +106,16 @@ export const COLUMNS: Column[] = [
 
 ## 繋ぐ順番
 
-1. **こつこつ**: 設定 → APIキー の手順で、使っている AI に追加します
+1. **こつこつ**: 設定 → AIと繋ぐ の手順で、使っている AI に追加します
 2. **Gmail・Google カレンダー・Google ドライブ**: Claude なら カスタマイズ → コネクタ から追加するだけです
 3. **Chatwork**: Chatwork で API トークンを発行し、Claude Code・Codex に登録します。設定 → 連携ガイド のボタンから、AI に登録を頼めます
 4. 必要に応じて **スプレッドシート・Notion・GitHub・Zoom**
 
 ### こつこつを Claude に追加する
 
-こつこつの 設定 → APIキー にある「接続用URL」をコピーします。
+こつこつの 設定 → AIと繋ぐ にある「接続用URL」をコピーします。
 
-![こつこつの 設定 → APIキー の接続用URL (kotukotu.app の場合)](/guide/kotsukotsu-connect-url.png)
+![こつこつの 設定 → AIと繋ぐ の接続用URL (kotukotu.app の場合)](/guide/kotsukotsu-connect-url.png)
 
 Claude の カスタマイズ → コネクタ を開き、右上の「追加」から「カスタムコネクタを追加」を選びます。
 

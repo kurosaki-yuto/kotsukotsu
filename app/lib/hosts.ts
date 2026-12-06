@@ -24,5 +24,5 @@ export function mcpConnectHint(): string {
   const host = typeof window === "undefined" ? "" : window.location.host;
   return isOfficialHost(host)
     ? `${OFFICIAL_MCP_URL} を追加してログインしてください`
-    : "こつこつの 設定 → APIキー にある接続用URLを追加してください";
+    : "こつこつの 設定 → AIと繋ぐ にある接続用URLを追加してください";
 }

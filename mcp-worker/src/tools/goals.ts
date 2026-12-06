@@ -7,7 +7,29 @@ import { COMPLETION_CRITERIA_DOC, CURRENT_STATE_DOC } from "../instructions";
 import { CLEAR_STALL_SET } from "../../../app/lib/stall";
 import { inheritedResources, FILES_NOTE } from "../../../app/lib/server/resourcesCore";
 import { criteriaProblem, stateProblem, resultProblem, matchCriteriaLine, numberedCriteria, CONFIRM_NOTE } from "../../../app/lib/server/qualityCore";
-import { GOAL_LIST_COLUMNS, SUBTREE_CTE, ToolDef, templateViewerOf, canEditGoal, assertCanEdit, assertGoalInScope, assignCreatorAsHolder, clearStartedOnParent, formatFieldText, goalInScope, inheritAssigneeFromAncestors, nowIso, parentStateNote, recordRecipients, resolveCreator, taskProgress, uid } from "../lib";
+import type { Env } from "../env";
+import { type McpAuth, GOAL_LIST_COLUMNS, SUBTREE_CTE, ToolDef, templateViewerOf, canEditGoal, assertCanEdit, assertGoalInScope, assignCreatorAsHolder, clearStartedOnParent, formatFieldText, goalInScope, inheritAssigneeFromAncestors, nowIso, parentStateNote, recordRecipients, resolveCreator, taskProgress, uid } from "../lib";
+
+// get_goal の ancestors。上の親の鎖を [一番上 ... 直接の親] で返す。担当の範囲の外の親は名前だけ・read_only
+// (2026-12-04 黒崎「振ったタスクが何に紐づいてるか見せて、上は編集させない」。Web の trimAncestors と同じ決まり)。
+// 範囲の外の親の中身・兄弟は返さない。開く・書くは今までどおり assertGoalInScope で not found。
+async function ancestorChain(env: Env, wsId: string, auth: McpAuth, parentId: string | null) {
+  const chain: { id: string; name: string; read_only?: true }[] = [];
+  let cur = parentId;
+  let guard = 0;
+  while (cur && guard++ < 30) {
+    const r = await env.DB.prepare("SELECT id, name, parent_goal_id FROM projects WHERE id = ? AND workspace_id = ?")
+      .bind(cur, wsId).first<{ id: string; name: string; parent_goal_id: string | null }>();
+    if (!r) break;
+    chain.unshift({ id: r.id, name: r.name });
+    cur = r.parent_goal_id;
+  }
+  if (!auth.scopeRoots) return chain;
+  // 根 (担当・招待の範囲) より上だけを read_only にする。鎖の中に根が無いのは自分で作ったゴールなど: 全部 read_only
+  let at = chain.findIndex((g) => auth.scopeRoots!.includes(g.id));
+  if (at < 0) at = chain.length;
+  return chain.map((g, i) => (i < at ? { ...g, read_only: true as const } : g));
+}
 
 // 名前・現状・完了の基準の上限 (Web の編集 API の GOAL_TEXT_MAX と同じ)。
 // MCP だけ上限が無いと、ここで入った長文を画面が触っただけで切ってしまう。
@@ -69,11 +91,11 @@ export const goalsTools: Record<string, ToolDef> = {
 
   get_goal: {
     description:
-      "Get a single goal (project) by id. task_progress summarizes its direct tasks as of now " +
-      "(done/total, recent completions, next open tasks, overdue) and says whether current_state " +
-      "is older than the latest task movement — if so, rewrite current_state with update_goal. " +
-      "kata が付いていたら、それがこの仕事の型 (資料・注意点・以前のやり方)。手を動かす前に読む。" +
-      "files はこのタスクと上のゴール (顧客の箱など) に付いた資料 (近い順)。探しに行く前にここを見る。",
+      "ゴール (プロジェクト) を id で1件返す。task_progress は直下のタスクの今の集計 (済み/全体・最近の完了・次の未完了・期限切れ)。" +
+      "current_state_is_stale は current_state が最後のタスクの動きより古いかどうか。" +
+      "kata はこの仕事の型 (資料・注意点・以前のやり方)。files はこのタスクと上のゴール (顧客の箱など) に付いた資料 (近い順)。" +
+      "precedents は似た仕事の前例 (あるときだけ)。" +
+      "ancestors は上の親の鎖 (一番上 → 直接の親)。read_only: true の親は担当の範囲の外で、名前だけ見える (中身は開けず、書き換えもできない)。",
     schema: z.object({ id: z.string().min(1).describe("Goal (project) id") }),
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.id);
@@ -89,8 +111,10 @@ export const goalsTools: Record<string, ToolDef> = {
       const kata = await kataForGoal(env.DB, wsId, { id: args.id, ...g }, env.AI, templateViewerOf(auth));
       const steps = await listTaskSteps(env, wsId, args.id);
       const files = await inheritedResources(env.DB, wsId, args.id, 30);
+      const ancestors = await ancestorChain(env, wsId, auth, (row as { parent_goal_id?: string | null }).parent_goal_id ?? null);
       return {
         ...(row as object),
+        ...(ancestors.length ? { ancestors } : {}),
         task_progress: p.text,
         ...(files.length ? { files, files_note: FILES_NOTE } : {}),
         current_state_is_stale: p.stale,
@@ -104,15 +128,15 @@ export const goalsTools: Record<string, ToolDef> = {
 
   create_goal: {
     description:
-      "Create a new goal (project). Appended to the end among its siblings. " +
-      "Optionally nest under parentId (a scoped session creates under its scope goal by default).",
+      "ゴール (プロジェクト) を作る。兄弟の末尾に並ぶ。parentId を渡すとその下に入る " +
+      "(範囲を限られた接続では、省略時はその範囲のゴールの下)。作った本人が担当に付く。",
     schema: z.object({
       name: z.string().min(1).describe(
-        "Goal name。達成したい状態や対象を名前にする。[AI] / [人] などの担当プレフィックスは付けない (担当はアサインで表す)"
+        "ゴール名。達成したい状態や対象 (例: 「自動車インフラ事業」「〇〇株式会社」)"
       ),
-      parentId: z.string().optional().describe("Parent goal id; omitted = top level (or the scope goal for scoped sessions)"),
-      completion_criteria: z.string().optional().describe(`${COMPLETION_CRITERIA_DOC}\n必須。甘いと受け付けない`),
-      current_state: z.string().optional().describe(`${CURRENT_STATE_DOC}\n必須 (日付とボールの行が無いと受け付けない)`),
+      parentId: z.string().optional().describe("親ゴールの id。省略時は最上位 (範囲を限られた接続では、その範囲のゴールの下)"),
+      completion_criteria: z.string().optional().describe(`${COMPLETION_CRITERIA_DOC}\n必須。`),
+      current_state: z.string().optional().describe(`${CURRENT_STATE_DOC}\n必須。`),
       closes: z.string().optional().describe("parentId を渡すとき必須。親の完了の基準のどの行を満たすためのゴールか (行番号か、その行の文の一部)"),
     }),
     handler: async (args, env, wsId, auth) => {
@@ -173,24 +197,22 @@ export const goalsTools: Record<string, ToolDef> = {
 
   update_goal: {
     description:
-      "Update fields on a goal (project). Only the provided fields are changed. " +
-      "Supports name, current_state, completion_criteria, deadline, status.",
+      "ゴール (プロジェクト) の項目を書き換える。渡した項目だけが変わる。" +
+      "name / current_state / completion_criteria / deadline / status を受け付ける。",
     schema: z.object({
       id: z.string().min(1),
-      name: z.string().optional().describe(
-        "目標名。[AI] / [人+AI] / [人] のプレフィックスは付けない (担当はアサインで表す)。既に付いているものを見つけたらここで外す"
-      ),
+      name: z.string().optional().describe("目標名"),
       current_state: z.string().optional().describe(
         CURRENT_STATE_DOC
       ),
       completion_criteria: z.string().optional().describe(
         COMPLETION_CRITERIA_DOC
       ),
-      deadline: z.string().optional().describe("ISO date/datetime string"),
-      status: z.string().optional().describe("e.g. active / archived"),
+      deadline: z.string().optional().describe("期限。ISO 形式の日付か日時"),
+      status: z.string().optional().describe("状態。例: active / archived"),
       confirmed: z.boolean().optional().describe(
-        "既にある完了の基準・現状を書き換えるときに要る。最初は付けずに呼ぶと、保存せずに変更前と変更後が返る。" +
-        "それを本人に見せて「完了の基準・現状をこう変えます。これでいいですか」と聞き、はいなら同じ内容に confirmed: true を付けて呼び直す"
+        "既にある完了の基準・現状の書き換えの確定。true が無いときは保存せず、変更前と変更後 (needs_confirmation) を返す。" +
+        "true のとき、渡した内容で保存する"
       ),
     }),
     handler: async (args, env, wsId, auth) => {
@@ -284,15 +306,13 @@ export const goalsTools: Record<string, ToolDef> = {
 
   move_goal: {
     description:
-      "Re-parent and/or reorder a goal in the tree. parentId = new parent goal " +
-      "(null/omitted = move to the top level). beforeId = insert immediately " +
-      "before that sibling (omitted/null = append to the end). Cannot move a goal " +
-      "under itself or one of its own descendants (rejected). Siblings under the " +
-      "destination are reindexed to a contiguous 0..n.",
+      "ゴールの親を付け替える・並べ替える。parentId は新しい親 (null か省略で最上位)。" +
+      "beforeId はその兄弟の手前の位置に入れる (null か省略で末尾)。" +
+      "自分や自分の子孫の下へは移せない (弾く)。移した先の兄弟の並び順は 0..n に振り直す。",
     schema: z.object({
-      id: z.string().min(1).describe("Goal (project) id to move"),
-      parentId: z.string().nullable().optional().describe("New parent goal id; null or omitted = top level (root)"),
-      beforeId: z.string().nullable().optional().describe("Sibling id to insert before; omitted/null = append to the end"),
+      id: z.string().min(1).describe("移すゴール (プロジェクト) の id"),
+      parentId: z.string().nullable().optional().describe("新しい親ゴールの id。null か省略で最上位"),
+      beforeId: z.string().nullable().optional().describe("この兄弟の手前の位置に入れる。null か省略で末尾"),
     }),
     handler: async (args, env, wsId, auth) => {
       const id: string = args.id;
@@ -382,23 +402,19 @@ export const goalsTools: Record<string, ToolDef> = {
 
   add_subtask: {
     description:
-      "人が頼んだ単位のタスクを足す (盤に1行として並ぶ)。AI が作業を進めるための手順 (「資料を読む」「下書きを作る」など) はここに作らず add_steps でタスクの中に持たせる。" +
-      "手順を子タスクにすると人が頼んだタスクと同じ盤に並び、名前と中身がずれたタスクとして残る。" +
-      "Add a subtask to a goal — creates it as a child goal, exactly like the app's " +
-      "own 'タスク' list under this goal (and create_goal with parentId). order_idx " +
-      "becomes max+1 among siblings. Call again with the new subtask's id as goalId " +
-      "to nest another level. 担当者は自動で決まる: 作ったあなた本人 (返り値 assigned_member_id)。" +
-      "別の人に持たせたいときだけ assign_member_to_goal。",
+      "ゴールの下にタスク (子ゴール) を1つ足す。アプリのそのゴールの「タスク」一覧と同じもので、盤に1行として並ぶ。" +
+      "兄弟の末尾 (order_idx = 最大+1) に入る。足したタスクの id を goalId に渡すと、さらに1段下に足せる。" +
+      "担当は作った本人に自動で付く (返り値 assigned_member_id)。返り値に precedents (似た仕事の前例) が付くことがある。" +
+      "親に完了の基準か現状が無いときは足せない。",
     schema: z.object({
-      goalId: z.string().min(1).describe("Goal (project) id to add the subtask under"),
-      text: z.string().min(1).describe(
-        "Subtask text。1タスク=1アクションで登録する (複数アクションを1個に詰めない)。[AI] / [人+AI] / [人] のプレフィックスは付けない (担当はアサインで表す)"
-      ),
+      goalId: z.string().min(1).describe("タスクを足す先のゴール (プロジェクト) の id"),
+      text: z.string().min(1).describe("タスク名"),
       completion_criteria: z.string().optional().describe(
-        "必須。この小タスクの完了の基準。1〜2行で「何ができたら終わりか」を、他人が○×を付けられる形で書く (成果物名・数値・確認方法のどれかを入れる)。例: 「原稿3本を 20_法務/ に置き、本番ビルドで 404 になることを確認」。甘いと受け付けない"
+        "必須。この小タスクの完了の基準 (「何ができたら終わりか」を1〜2行)。例: 「原稿3本を 20_法務/ に置き、本番ビルドで 404 になることを確認」。" +
+        "空のもの、成果物名・数値・期日のどれも無いもの、「検討する」などで終わるだけのものは保存されず、理由が返る"
       ),
-      current_state: z.string().optional().describe("必須。作る時点の現状。何日時点か・分かっている前提・「ボール: 次に動く人」を書く。例: 「2026-11-02時点。未着手。先方の資料は受領済み。ボール: こちら」"),
-      closes: z.string().optional().describe("必須。このタスクが埋める、親の完了の基準の行 (行番号か、その行の文の一部)。タスクは「親の完了の基準 − 親の現状」の差を埋めるものだけ足す"),
+      current_state: z.string().optional().describe("必須。作る時点の現状 (何日時点か・分かっている前提・「ボール: 次に動く人」)。例: 「2026-11-02時点。未着手。先方の資料は受領済み。ボール: こちら」"),
+      closes: z.string().optional().describe("必須。このタスクが埋める、親の完了の基準の行 (行番号か、その行の文の一部)"),
     }),
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.goalId);
@@ -453,13 +469,13 @@ export const goalsTools: Record<string, ToolDef> = {
 
   start_task: {
     description:
-      "タスクを「進行中」にする。作業に入る前 (手を動かし始める前) に必ず呼ぶ。人は画面の進行中の印で、今どのタスクを誰のAIが進めているかを見ている。" +
-      "付けられるのは一番下の小タスク (未完了の子を持たないもの) だけ。ToDo と同じで、実際に手を動かす一番下を開始する。子を持つタスクを指定しても何もせず、その旨を返す。" +
-      "開始した人 (接続している本人) と日時と使っているAIの名前が残る。既に進行中なら最初に始めた記録を残したまま何もしない。完了済みのタスクには付かない。" +
-      "終わったら complete_subtask。started=false は押し間違いの取り消し用。",
+      "タスクを「進行中」にする。人の画面のそのタスクに、進行中の印と、誰のどのAIが進めているかが出る。" +
+      "付けられるのは一番下の小タスク (未完了の子を持たないもの) だけで、子を持つタスクを渡すと何も変えずにその旨を返す。" +
+      "開始した人 (接続している本人)・日時・AIの名前が残る。既に進行中なら最初に始めた記録のまま変えない。完了済みのタスクには付かない。" +
+      "started=false で進行中を取り消す。返り値に kata (この仕事の型) と files (上のゴールの資料) が付くことがある。",
     schema: z.object({
       id: z.string().min(1).describe("Task (goal) id"),
-      agent: z.string().max(40).optional().describe("使っているAIの名前 (例: Claude Code / Codex / claude.ai)。画面に「黒崎 (Claude Code)」のように出る。省略時は AI"),
+      agent: z.string().max(40).optional().describe("AIの名前 (例: Claude Code / Codex / claude.ai)。画面に「本人の名前 (Claude Code)」のように出る。省略時は AI"),
       started: z.boolean().optional().describe("false で進行中を取り消す (既定 true)"),
     }),
     handler: async (args, env, wsId, auth) => {
@@ -496,12 +512,12 @@ export const goalsTools: Record<string, ToolDef> = {
 
   add_steps: {
     description:
-      "作業の手順をタスクの中のチェックリストとして足す。AI がタスクに着手するとき、手を動かす前に 2〜5個を1回で渡す。" +
-      "手順は盤 (タスクの一覧) には出ず、そのタスクを開いた人にだけ「作業の手順 2/4」として見える。人が頼んだ単位のタスクを増やすときは add_subtask。" +
-      "1つ終わるごとに check_step。全部済んだらタスク本体を complete_subtask (手順を全部チェックしてもタスクは自動では閉じない)。",
+      "作業の手順を、タスクの中のチェックリストとして足す (1回に1〜12個)。" +
+      "手順は盤 (タスクの一覧) には出ず、そのタスクを開いた人にだけ「作業の手順 2/4」として見える。" +
+      "手順を全部済みにしても、タスク本体は自動では閉じない。",
     schema: z.object({
-      taskId: z.string().min(1).describe("手順を持たせるタスクの id (今から手を動かすタスク)"),
-      steps: z.array(z.string().min(1).max(200)).min(1).max(12).describe("手順の文。1つ = 1アクション。終わったかどうかが判定できる形で書く (例: 「請求書PDFを作って 10_財務/請求/ に置く」)"),
+      taskId: z.string().min(1).describe("手順を持たせるタスクの id"),
+      steps: z.array(z.string().min(1).max(200)).min(1).max(12).describe("手順の文 (1つ = 1アクション、200字まで)。例: 「請求書PDFを作って 10_財務/請求/ に置く」"),
     }),
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.taskId);
@@ -526,10 +542,10 @@ export const goalsTools: Record<string, ToolDef> = {
 
   check_step: {
     description:
-      "作業の手順 (add_steps で足したもの) を済みにする。1つ終わるたびに呼ぶ (まとめて最後に付けない。人は途中経過を見ている)。" +
-      "done=false で済みを外す。完了の照合は要らない (タスク本体を閉じるときに照合する)。",
+      "作業の手順 (タスクの中のチェックリストの1項目) を済みにする。人の画面の「作業の手順 2/4」がその場で進む。" +
+      "done=false で済みを外す。完了の照合は無い (照合はタスク本体を閉じるときに行う)。",
     schema: z.object({
-      id: z.string().min(1).describe("手順の id (add_steps / get_goal の steps[].id)"),
+      id: z.string().min(1).describe("手順の id (手順を足したときの返り値、またはタスクの steps[].id)"),
       done: z.boolean().optional().describe("false で済みを外す (既定 true)"),
     }),
     handler: async (args, env, wsId, auth) => {
@@ -556,15 +572,15 @@ export const goalsTools: Record<string, ToolDef> = {
 
   complete_subtask: {
     description:
-      "Mark a subtask (child goal) complete or incomplete. Sets status to 'done' or 'active'. " +
-      "完了にするときは current_state に結果 (何をして、何が確認できたか・未確認は何か) を1〜3行で渡すと、その小タスクの現状に残る。",
+      "小タスク (子ゴール) を完了にする、または未完了に戻す (status を 'done' か 'active' にする)。" +
+      "完了にするとき current_state に渡した結果は、その小タスクの現状に残る。返り値に next_action と kata (この仕事の型) が付くことがある。",
     schema: z.object({
-      id: z.string().min(1).describe("Subtask (goal) id"),
-      completed: z.boolean().describe("true = complete, false = reopen"),
+      id: z.string().min(1).describe("小タスク (ゴール) の id"),
+      completed: z.boolean().describe("true で完了、false で未完了に戻す"),
       current_state: z.string().optional().describe("この小タスクの結果。何をして・何が確認できたか・未確認は何か (コミットや成果物の場所があれば添える)"),
       parent_current_state: z.string().optional().describe(
-        "完了にするとき、親があるなら必須。このタスクが終わった後の親の現状を丸ごと書き直したもの (日付・済んだこと・ボール・残り)。" +
-        "タスクが動いたのに親の現状が古いままだと、次に何をするか誰にも分からなくなるため、同じ呼び出しで書き直す。親の完了の基準を満たしたならそれも書く"
+        "完了にするとき、親があるなら必須 (無いと完了にならない)。このタスクが終わった後の親の現状を丸ごと書き直したもの " +
+        "(日付・済んだこと・ボール・残り、親の完了の基準を満たした行)。親の現状として保存される"
       ),
     }),
     handler: async (args, env, wsId, auth) => {
@@ -670,12 +686,11 @@ export const goalsTools: Record<string, ToolDef> = {
 
   record_playbook: {
     description:
-      "終えたタスクのやり方を「前例」として残す。前例は全メンバーの AI に共有され、似たタスクの get_goal / add_subtask の返り値 (precedents) に自動で付く。" +
-      "complete_subtask の next_action で求められたら呼ぶ。同じタスクで呼び直すと上書き。" +
-      "全員に見えるので、顧客名・個人名・金額・連絡先・キーは書かず「顧客」「先方」と一般化する (メール・電話・金額らしき文字列は弾く)。",
+      "終えたタスクのやり方を「前例」として残す。前例は全メンバーに見え、似たタスクを開いたときやタスクを足したときの返り値 (precedents) に付く。" +
+      "同じタスクでもう一度送ると上書き。メールアドレス・電話番号・金額らしき文字列を含むものは弾く。",
     schema: z.object({
       source_goal_id: z.string().min(1).describe("型の元になった (終えた) タスクの id"),
-      title: z.string().min(4).max(120).describe("何をするときの型か。一般化した1行。例: 顧客向けLPを公開して問い合わせフォームまで確認する"),
+      title: z.string().min(4).max(120).describe("何をするときの型か。一般化した1行。例: 顧客向けLPの公開と問い合わせフォームの送信確認"),
       keywords: z.array(z.string().min(1).max(40)).max(10).optional().describe("探すときの語 3〜8個 (一般名詞・ツール名)"),
       steps: z.string().min(10).describe("実際にやった順の手順。「1. 」から1行1手順、3〜8個。ツール名・コマンド・画面名は具体的に残す"),
       pitfalls: z.string().optional().describe("つまずいたこと・気をつけたこと。無ければ省く"),
@@ -683,7 +698,7 @@ export const goalsTools: Record<string, ToolDef> = {
         .array(z.object({ repo: z.string().min(1), sha: z.string().min(7), message: z.string().optional() }))
         .max(20)
         .optional()
-        .describe("このタスクで入れたコミット。コミットメッセージに Task: <タスクid> を入れておき、git log --all --grep <タスクid> で拾う"),
+        .describe("このタスクで入れたコミット (repo・sha・message)"),
     }),
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.source_goal_id);

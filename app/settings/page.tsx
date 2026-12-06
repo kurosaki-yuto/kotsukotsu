@@ -11,7 +11,7 @@ type Tab = "team" | "api" | "guide";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "team", label: "チーム設定" },
-  { key: "api", label: "APIキー" },
+  { key: "api", label: "AIと繋ぐ" },
   { key: "guide", label: "連携ガイド" },
 ];
 
@@ -205,7 +205,7 @@ export default function SettingsPage() {
 
   return (
     <div className="flex-1 overflow-y-auto" style={{ background: "var(--app-bg)" }}>
-      <div className="mx-auto w-full max-w-[1200px] px-4 py-7 pb-24 md:px-6 md:pb-8">
+      <div className="mx-auto w-full max-w-[760px] px-4 py-7 pb-24 md:px-6 md:pb-8">
         {/* ---------- current role pill ---------- */}
         <div className="mb-3">
           <span
@@ -245,7 +245,7 @@ export default function SettingsPage() {
           />
         )}
         {tab === "team" && (
-          <div className="mx-auto mt-5 w-full max-w-[680px]">
+          <div className="mt-5 w-full">
             <DeleteAccountCard />
           </div>
         )}

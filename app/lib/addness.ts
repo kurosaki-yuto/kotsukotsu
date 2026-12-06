@@ -42,8 +42,10 @@ async function api(path: string, init?: RequestInit): Promise<any> {
   }
   if (!r.ok) {
     const message = ((await r.json().catch(() => ({}))) as { error?: string }).error || r.statusText;
-    // 401 is a normal signed-out state, not a malfunction — the login redirect handles it
-    if (r.status !== 401) announce(FETCH_ERROR_EVENT, { path, status: r.status, message });
+    // 401 is a normal signed-out state, not a malfunction — the login redirect handles it.
+    // 404 は「無い・見える範囲の外」(担当より上の目標を URL で開いた等)。画面が「見つかりません」を
+    // 出すので、読み込み失敗の赤帯は出さない (2026-12-05 黒崎「直して」)
+    if (r.status !== 401 && r.status !== 404) announce(FETCH_ERROR_EVENT, { path, status: r.status, message });
     throw new Error(message);
   }
   announce(FETCH_OK_EVENT, { path });
@@ -122,8 +124,10 @@ export async function switchWorkspace(workspaceId: string): Promise<void> {
 
 // ---------- goals (projects) ----------
 // activeOnly: 完了を除いた一覧。トップ画面が先に描くために使う (完了が全体の9割を占める)
-export async function listGoals(opts?: { activeOnly?: boolean }): Promise<Goal[]> {
-  const path = opts?.activeOnly ? "/api/goals?active=1" : "/api/goals";
+// context: 見える範囲の上の親も名前だけ足す (トップのツリーだけ。検索や選択肢には使わない)
+export async function listGoals(opts?: { activeOnly?: boolean; context?: boolean }): Promise<Goal[]> {
+  const q = [opts?.activeOnly ? "active=1" : "", opts?.context ? "context=1" : ""].filter(Boolean).join("&");
+  const path = q ? `/api/goals?${q}` : "/api/goals";
   return (await takePrefetched(path, () => api(path))) as Goal[];
 }
 
@@ -138,7 +142,7 @@ function takePrefetched(path: string, fetcher: () => Promise<unknown>): Promise<
 }
 export function prefetchHome(): void {
   const at = Date.now();
-  for (const path of ["/api/goals?active=1", "/api/goals", "/api/goal-members/batch?all=1"]) {
+  for (const path of ["/api/goals?active=1&context=1", "/api/goals?context=1", "/api/goal-members/batch?all=1"]) {
     const p = api(path);
     p.catch(() => {}); // 未ログインなら 401。使われずに捨てられるだけ
     prefetched.set(path, { at, p });
@@ -551,7 +555,7 @@ export async function fetchFileBytes(key: string): Promise<ArrayBuffer> {
   }
   if (!r.ok) {
     const message = ((await r.json().catch(() => ({}))) as { error?: string }).error || r.statusText;
-    if (r.status !== 401) announce(FETCH_ERROR_EVENT, { path, status: r.status, message });
+    if (r.status !== 401 && r.status !== 404) announce(FETCH_ERROR_EVENT, { path, status: r.status, message });
     throw new Error(message);
   }
   announce(FETCH_OK_EVENT, { path });

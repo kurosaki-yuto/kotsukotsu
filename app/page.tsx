@@ -22,6 +22,8 @@ import type { Goal } from "./lib/db";
 import { useAutoRefresh } from "./lib/useAutoRefresh";
 import { useRowFx } from "./lib/useRowFx";
 import BoardSummary from "./components/BoardSummary";
+import ClaudeConnect from "./settings/ClaudeConnect";
+import { MCP_SHARED, sharedLoginAvailable } from "./settings/ApiKeyTab";
 import { ItemRow } from "./components/tasks/ItemRow";
 import { daysUntil, useIndent, countChildren, buildItemTree, pruneToAssigned, type DropPos, type DropHint } from "./components/tasks/tree";
 
@@ -32,6 +34,9 @@ export default function TasksPage() {
   const router = useRouter();
   const indent = useIndent();
   const [admin, setAdmin] = useState<boolean | null>(null);
+  // ゴールがまだ無い (登録直後の) 人に「Claude で繋ぐ」を出す。共通URLのログインが使える kotukotu.app だけ
+  const [sharedLogin, setSharedLogin] = useState(false);
+  useEffect(() => setSharedLogin(sharedLoginAvailable()), []);
   const [myEmail, setMyEmail] = useState<string | null>(null);
   const [scoped, setScoped] = useState(false); // task-scoped member: sees their subtree
   const [items, setItems] = useState<Goal[]>([]);
@@ -59,7 +64,13 @@ export default function TasksPage() {
   // `activeOnly` = the first, done-less list. When the full list lands after it,
   // only the done parents are added to the collapsed set, so rows the viewer
   // already opened in the meantime stay open.
-  const applyView = (visible: Goal[], operable: Set<string> | null, activeOnly = false) => {
+  const applyView = (visible: Goal[], operableIn: Set<string> | null, activeOnly = false) => {
+    // 見える範囲の上の親 (context) は名前だけ・閲覧のみ。招待の範囲で全体表示の人でも触れないようにする
+    let operable = operableIn;
+    const ctxIds = new Set(visible.filter((it) => it.context).map((it) => it.id));
+    if (ctxIds.size > 0) {
+      operable = new Set((operableIn ? [...operableIn] : visible.map((it) => it.id)).filter((id) => !ctxIds.has(id)));
+    }
     setItems(visible);
     setOperableIds(operable);
     if (seededCollapse.current === "full" || visible.length === 0) return;
@@ -92,7 +103,7 @@ export default function TasksPage() {
   };
   const loadOnce = async () => {
     const membersP = (admin || scoped) ? listGoalMembersAll().catch(() => ({}) as Record<string, GoalMember[]>) : null;
-    const all = await listGoals().catch(() => [] as Goal[]);
+    const all = await listGoals({ context: true }).catch(() => [] as Goal[]);
     // admins / scoped editors see the full tree; plain members see only their
     // assigned items + the chain showing what those connect to.
     let visible = all;
@@ -118,8 +129,8 @@ export default function TasksPage() {
         // and let /api/auth/me resolve in parallel (it used to gate everything)
         // 完了は全体の9割 (2026-10 時点で2,600件超・一覧の大半のバイト数)。未完了だけを
         // 先に取って描き、完了込みの全体は裏で追いかけて差し替える。
-        const activeP = listGoals({ activeOnly: true }).catch(() => null);
-        const goalsP = listGoals().catch(() => null);
+        const activeP = listGoals({ activeOnly: true, context: true }).catch(() => null);
+        const goalsP = listGoals({ context: true }).catch(() => null);
         const membersP = listGoalMembersAll().catch(() => ({}) as Record<string, GoalMember[]>);
         const me = await getMe().catch(() => ({ user: null, needsBootstrap: false, scopeGoalId: null }));
         const isAdmin = me?.user?.role === "admin";
@@ -402,6 +413,15 @@ export default function TasksPage() {
                 <button onClick={handleCreate} className="btn-dark" disabled={creating}>
                   + ゴールを作成
                 </button>
+                {sharedLogin && (
+                  <div className="card mt-6 w-full max-w-md p-5 text-left">
+                    <div className="mb-1 text-[14px] font-bold">AI と繋ぐと、ゴールとタスクを AI が読み書きできます</div>
+                    <div className="mb-4 text-[12px] leading-relaxed" style={{ color: "var(--muted)" }}>
+                      Claude の無料プランでも使えます。ほかの AI の繋ぎ方は 設定 → AIと繋ぐ にあります。
+                    </div>
+                    <ClaudeConnect url={MCP_SHARED} />
+                  </div>
+                )}
               </>
             ) : (
               <p className="text-[15px] text-[var(--muted-soft)] cjk max-w-sm">

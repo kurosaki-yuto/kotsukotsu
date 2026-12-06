@@ -8,14 +8,13 @@ export const chatTools: Record<string, ToolDef> = {
   // ---- chat (goal thread comments, attributed to the human behind the token) ----
   send_chat: {
     description:
-      "Post a comment to a goal's thread. The comment is attributed to the human this " +
-      "session's token belongs to (the member whose AI is acting) — never to an AI persona. " +
-      "メンションの書き方: 本文に「@表示名」を含めるとその人に通知が飛ぶ (例: @山田太郎 確認お願いします)。" +
-      "表示名は list_members の name をそのまま使う (名前内のスペースは省略してもよい)。「@全員」で全メンバーに通知。" +
-      "結果の notified 配列で誰に通知が飛んだかを確認できる — メンションしたのに notified が空なら表示名が間違っている。",
+      "ゴールのスレッドにコメントを投稿する。投稿者は、この接続のトークンの持ち主 (AI を動かしているメンバー本人) の名義になる。" +
+      "本文に「@表示名」(メンバーの表示名。名前内のスペースは省略可) を含めるとその人に通知が飛ぶ (例: @山田太郎 確認お願いします)。「@全員」で全メンバーに通知。" +
+      "返り値の notified は通知が飛んだ人の一覧。表示名が誰にも当たらなかったときは空になる。" +
+      "メンションが無くても、そのタスクと上のゴールの担当者 (投稿者を除く) には通知が届く。",
     schema: z.object({
-      goalId: z.string().min(1).describe("Goal (project) id"),
-      body: z.string().min(1).describe("Message body. Mention with @表示名 (from list_members) or @全員 to notify people."),
+      goalId: z.string().min(1).describe("ゴール (プロジェクト) の id"),
+      body: z.string().min(1).describe("本文。@表示名 か @全員 で通知先を指定できる"),
     }),
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.goalId);
@@ -101,12 +100,12 @@ export const chatTools: Record<string, ToolDef> = {
 
   edit_chat: {
     description:
-      "Edit a comment you previously posted (by chat message id from list_comments). " +
-      "Member tokens can only edit their own comments; the workspace key can edit " +
-      "comments it posted (author 'AI(共有ワークスペーストークン経由)').",
+      "自分が投稿したコメントを、コメントの id を指定して書き換える。" +
+      "メンバーのトークンでは自分名義のコメントだけ、ワークスペースキーではそのキーで投稿したコメント " +
+      "(投稿者「AI(共有ワークスペーストークン経由)」) だけ書き換えられる。",
     schema: z.object({
-      messageId: z.string().min(1).describe("Chat message id"),
-      body: z.string().min(1).describe("New message body"),
+      messageId: z.string().min(1).describe("コメントの id"),
+      body: z.string().min(1).describe("新しい本文"),
     }),
     handler: async (args, env, wsId, auth) => {
       const msg = await env.DB.prepare("SELECT * FROM chat_messages WHERE id = ? AND workspace_id = ?").bind(args.messageId, wsId).first<{ id: string; goal_id: string | null; author: string | null; author_email: string | null }>();
@@ -120,11 +119,10 @@ export const chatTools: Record<string, ToolDef> = {
 
   delete_chat: {
     description:
-      "Delete (取り消し) a comment you previously posted (by chat message id from " +
-      "list_comments). Member tokens can only delete their own comments; the workspace " +
-      "key can delete comments it posted.",
+      "自分が投稿したコメントを、コメントの id を指定して取り消す (消す)。" +
+      "メンバーのトークンでは自分名義のコメントだけ、ワークスペースキーではそのキーで投稿したコメントだけ消せる。",
     schema: z.object({
-      messageId: z.string().min(1).describe("Chat message id"),
+      messageId: z.string().min(1).describe("コメントの id"),
     }),
     handler: async (args, env, wsId, auth) => {
       const msg = await env.DB.prepare("SELECT * FROM chat_messages WHERE id = ? AND workspace_id = ?").bind(args.messageId, wsId).first<{ id: string; goal_id: string | null; author: string | null; author_email: string | null }>();
@@ -138,10 +136,8 @@ export const chatTools: Record<string, ToolDef> = {
 
   list_comments: {
     description:
-      "List comments (chat messages) posted on a goal's thread, oldest first. " +
-      "Team members leave feedback/instructions via comments — read this before " +
-      "acting on a goal to see what they've actually asked for.",
-    schema: z.object({ goalId: z.string().min(1).describe("Goal (project) id") }),
+      "ゴールのスレッドに投稿されたコメントを古い順に返す (メンバーからの依頼・フィードバックもここに入る)。",
+    schema: z.object({ goalId: z.string().min(1).describe("ゴール (プロジェクト) の id") }),
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.goalId);
       const { results } = await env.DB.prepare(

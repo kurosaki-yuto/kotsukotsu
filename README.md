@@ -117,4 +117,7 @@ wrangler d1 export kotsukotsu-db --remote --output backup-$(date +%F).sql
 
 ## ライセンス
 
-[MIT](./LICENSE) © 合同会社もちもつ
+[こつこつ ソースコード利用許諾](./LICENSE) © 合同会社もちもつ
+
+自社の業務のために自社の環境で使うのは、連絡なしで無料です。
+他社が使うサービスとして提供する・販売や再配布をする・他社に導入して対価を受け取るなど、商用提供をするときは、始める前に info@kotukotu-ai.com へ連絡して許諾を得てください。

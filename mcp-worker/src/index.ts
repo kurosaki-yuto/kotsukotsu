@@ -38,6 +38,8 @@ import { McpAuth, PushPayload, RPC, SUBTREE_CTE, ToolDef, authForWorkspace, cors
 import { PROTOCOL_VERSION, SERVER_INFO, buildInstructions, instructionsAreStale, instructionsVersion, markInstructionsDelivered } from "./instructions";
 // 顧客台帳 (kotsukotsu-crm) のツールを同じ接続に並べて取り次ぐ。MCP の接続先を1本にするため。
 import { callCrmTool, crmInstructions, crmToolsList, isCrmTool } from "./crm";
+// 全ツールの title と「読むだけ / 書き換える / 消す」の印。コネクタ一覧・アプリ審査で要る。
+import { annotationsFor } from "./annotations";
 
 const tools: Record<string, ToolDef> = { ...goalsTools, ...todayTools, ...chatTools, ...miscTools, ...templatesTools, ...membersTools, ...statusTools };
 
@@ -55,11 +57,12 @@ const TOOLS_LIST = Object.entries(tools).map(([name, def]) => {
       ...(inputSchema.properties as Record<string, unknown> | undefined),
       workspace: {
         type: "string",
-        description: "対象のワークスペース (id か名前)。省略時はこの接続の既定のワークスペース。一覧は list_workspaces",
+        description: "対象のワークスペース (id か名前)。省略時はこの接続の既定のワークスペース",
       },
     };
   }
-  return { name, description: def.description, inputSchema };
+  const annotations = annotationsFor(name);
+  return { name, title: annotations.title, description: def.description, inputSchema, annotations };
 });
 
 // ---------------------------------------------------------------------------
@@ -261,6 +264,12 @@ export default {
     }
 
     // OAuth discovery / 動的クライアント登録 / 認可 / トークン (src/oauth.ts)
+    // ChatGPT のプラグイン申請のドメイン確認。申請画面で出た値を `wrangler secret put OPENAI_APPS_CHALLENGE` で入れる
+    if (url.pathname === "/.well-known/openai-apps-challenge") {
+      return env.OPENAI_APPS_CHALLENGE
+        ? new Response(env.OPENAI_APPS_CHALLENGE, { headers: { "content-type": "text/plain; charset=utf-8" } })
+        : new Response("not found", { status: 404 });
+    }
     if (isOAuthPath(url.pathname)) {
       return handleOAuth(
         request,

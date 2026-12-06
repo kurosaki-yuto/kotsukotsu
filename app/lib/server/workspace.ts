@@ -94,12 +94,41 @@ export async function goalVisible(ctx: WorkspaceCtx, goalId: string): Promise<bo
   return false;
 }
 
-// パンくず用。[root ... self] の鎖を、見える根から下だけに切る。上の親は名前も返さない。
-export async function trimAncestors<T extends { id: string }>(ctx: WorkspaceCtx, chain: T[]): Promise<T[]> {
+// パンくず用。[root ... self] の鎖のうち、見える根より上の親は「名前だけ・閲覧のみ」(context: true)
+// にして返す (2026-12-04 黒崎「振ったタスクが何に紐づいてるか階層で見せて、上は編集させない」)。
+// 上の親の中身 (完了の基準・現状・兄弟・チャット) は goalVisible で今までどおり 404。
+export async function trimAncestors<T extends { id: string; name: string }>(
+  ctx: WorkspaceCtx, chain: T[]
+): Promise<(T | { id: string; name: string; context: true })[]> {
   const roots = await viewRoots(ctx);
   if (roots === null) return chain;
-  const at = chain.findIndex((g) => roots.includes(g.id));
-  return at >= 0 ? chain.slice(at) : chain.slice(-1);
+  let at = chain.findIndex((g) => roots.includes(g.id));
+  if (at < 0) at = chain.length - 1; // 自分で作ったので見える (根の下ではない) ゴール
+  return chain.map((g, i) => (i < at ? { id: g.id, name: g.name, context: true as const } : g));
+}
+
+// 見える根の上にある親の鎖 (名前だけ・閲覧のみ)。トップのツリーで「何に紐づいているか」を
+// 見せるためだけに使う。兄弟や親の中身は返さない。根そのものと根の下は含めない。
+export async function ancestorContext(ctx: WorkspaceCtx, roots: string[]) {
+  if (roots.length === 0) return [];
+  const rows = await all<{ id: string; name: string; parent_goal_id: string | null; order_idx: number; created_at: string; status: string }>(
+    `WITH RECURSIVE up(id, depth) AS (
+       SELECT p.parent_goal_id, 1 FROM projects p, json_each(?) j
+        WHERE p.id = j.value AND p.workspace_id = ? AND p.parent_goal_id IS NOT NULL
+       UNION
+       SELECT p.parent_goal_id, up.depth + 1 FROM up JOIN projects p ON p.id = up.id
+        WHERE p.workspace_id = ? AND p.parent_goal_id IS NOT NULL AND up.depth < 30
+     )
+     SELECT id, name, parent_goal_id, order_idx, created_at, status FROM projects
+      WHERE workspace_id = ? AND status != 'archived' AND id IN (SELECT id FROM up)`,
+    JSON.stringify(roots), ctx.workspaceId, ctx.workspaceId, ctx.workspaceId
+  );
+  return rows.map((r) => ({
+    ...r,
+    emoji: null, deadline: null, owner: null, archived_at: null, created_by: null,
+    workspace_id: ctx.workspaceId, started_at: null, started_by_name: null, started_via: null,
+    context: true as const,
+  }));
 }
 
 // Is `goalId` within the caller's scope? A null scope = the whole workspace.

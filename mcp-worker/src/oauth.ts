@@ -34,7 +34,7 @@ const authorizeOrigin = (origin: string) => (new URL(origin).hostname.endsWith("
 const MCP_ORIGIN = "https://mcp.kotukotu.app";
 const issuerOrigin = (origin: string) => (new URL(origin).hostname.endsWith("kotukotu.app") ? MCP_ORIGIN : origin);
 
-/** 認可コードを返してよい redirect_uri。claude.ai / claude.com のコールバックと、
+/** 認可コードを返してよい redirect_uri。claude.ai / claude.com・chatgpt.com のコールバックと、
  *  Claude Desktop のアプリ内スキーム、Claude Code が使うループバック (ポートは毎回変わる) だけ。 */
 function redirectAllowed(uri: string): boolean {
   let u: URL;
@@ -47,6 +47,9 @@ function redirectAllowed(uri: string): boolean {
   // (2026-09-24 /api/mcp/auth_callback 決め打ちで弾いてしまった)。
   const claudeHost = (h: string) => h === "claude.ai" || h === "claude.com" || h.endsWith(".claude.ai") || h.endsWith(".claude.com");
   if (u.protocol === "https:" && claudeHost(u.hostname)) return true;
+  // ChatGPT のプラグイン (2026-11-24)。戻り先は chatgpt.com/connector_platform_oauth_redirect か
+  // chatgpt.com/connector/oauth/<id> (developers.openai.com/plugins/build/auth)
+  if (u.protocol === "https:" && (u.hostname === "chatgpt.com" || u.hostname === "chat.openai.com")) return true;
   // Claude Desktop のアプリ内コールバック
   if (u.protocol === "claude:") return true;
   return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]");
@@ -233,7 +236,8 @@ export async function handleOAuth(
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: ["mcp"],
+      // offline_access: ChatGPT はこれを頼んでリフレッシュトークンを受け取る (無いと毎回ログインし直しになる)
+      scopes_supported: ["mcp", "offline_access"],
     });
   }
 
@@ -247,7 +251,7 @@ export async function handleOAuth(
     const uris = Array.isArray(body?.redirect_uris) ? (body!.redirect_uris as unknown[]).filter((u): u is string => typeof u === "string") : [];
     if (!uris.length || !uris.every(redirectAllowed)) {
       console.log(`oauth register rejected redirect_uris=${JSON.stringify(uris)}`);
-      return oauthError("invalid_redirect_uri", "redirect_uris must be claude.ai / claude.com callbacks or loopback addresses");
+      return oauthError("invalid_redirect_uri", "redirect_uris must be claude.ai / claude.com / chatgpt.com callbacks or loopback addresses");
     }
     return json(
       {

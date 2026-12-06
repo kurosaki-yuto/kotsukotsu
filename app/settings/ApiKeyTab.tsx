@@ -1,10 +1,11 @@
 "use client";
 
-// 設定 > APIキー / 連携ガイド のタブ。settings/page.tsx から切り出し。
+// 設定 > AIと繋ぐ / 連携ガイド のタブ。settings/page.tsx から切り出し。
 import { useEffect, useRef, useState } from "react";
 import { MCP_HOST, NODE_RUNTIME } from "../lib/hosts";
 import IntegrationGuide, { OpenButton, claudeCodeUrl, codexUrl } from "./IntegrationGuide";
 import { claudeCodeSetupPrompt, codexSetupPrompt } from "../lib/integrations";
+import ClaudeConnect from "./ClaudeConnect";
 
 
 /* =========================================================
@@ -63,7 +64,7 @@ export function Snippet({ label, code, note }: { label: string; code: string; no
   );
 }
 
-// 連携ガイド (IntegrationGuide.tsx) に、APIキータブと同じ接続先を渡す。
+// 連携ガイド (IntegrationGuide.tsx) に、「AIと繋ぐ」タブと同じ接続先を渡す。
 // 接続先の出し分け (当社ホスト版 / 自社専用版) はこのファイルに集めてある (公開版の書き出しの検査対象)。
 export function GuideTab({ token }: { token: string | null }) {
   const [official, setOfficial] = useState(true);
@@ -118,36 +119,28 @@ export function ApiKeyTab({ token, onRegen }: { token: string | null; onRegen: (
   }
 
   return (
-    <section className="card max-w-[680px] p-4 md:p-6">
+    <section className="card p-4 md:p-6">
       <h2 className="mb-1.5 text-base font-bold">AIと繋ぐ（MCP）</h2>
       <p className="mb-6 text-[13px] leading-relaxed" style={{ color: "var(--muted)" }}>
         Claudeを繋ぐと、AIがあなたのゴールやタスクを直接読み書きできるようになります。
         繋がるのはログインしたあなた本人として、あなたが見られる範囲だけです。
       </p>
 
-      {/* ---------- explainer video: watch before following the steps below ---------- */}
-      <div className="mb-6 rounded-[12px] border overflow-hidden" style={{ borderColor: "var(--border)" }}>
-        <div className="px-5 pt-4 pb-3 text-[14px] font-bold" style={{ color: "var(--foreground)" }}>
-          使い方動画（AI接続）
-        </div>
-        <div style={{ position: "relative", paddingBottom: "56.25%", height: 0 }}>
-          <iframe
-            src="https://www.loom.com/embed/9589122229694a0db9c4f40acc4ad86e"
-            title="こつこつ AI接続の使い方"
-            allow="fullscreen"
-            allowFullScreen
-            style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", border: "none" }}
-          />
-        </div>
-      </div>
-
       {/* ---------- headline: shared connect URL (sign in with your own account) ---------- */}
       <div
         className="mb-6 rounded-[12px] border p-5"
         style={{ borderColor: "var(--accent)", background: "var(--accent-soft)" }}
       >
+        {sharedLogin && (
+          <div className="mb-5">
+            <div className="mb-3 text-[14px] font-bold" style={{ color: "var(--foreground)" }}>
+              Claude と繋ぐ（4手）
+            </div>
+            <ClaudeConnect url={MCP_SHARED} />
+          </div>
+        )}
         <div className="mb-1.5 text-[14px] font-bold" style={{ color: "var(--foreground)" }}>
-          {sharedLogin ? "接続用URL（全員共通）" : "接続用URL（あなた専用）"}
+          {sharedLogin ? "接続用URL（全員共通・手で貼るとき）" : "接続用URL（あなた専用）"}
         </div>
         <div className="mb-3.5 text-[12px] leading-relaxed" style={{ color: "var(--foreground-soft)" }}>
           {sharedLogin
@@ -168,7 +161,7 @@ export function ApiKeyTab({ token, onRegen }: { token: string | null; onRegen: (
           {sharedCopied ? "コピー済" : "コピー"}
         </button>
 
-        <ol className="mt-4 flex flex-col gap-2">
+        {!sharedLogin && <ol className="mt-4 flex flex-col gap-2">
           {[
             <>① 上の「接続用URL」をコピー</>,
             <>
@@ -194,10 +187,27 @@ export function ApiKeyTab({ token, onRegen }: { token: string | null; onRegen: (
               {body}
             </li>
           ))}
-        </ol>
+        </ol>}
 
         <div className="mt-3.5 text-[12px] leading-relaxed" style={{ color: "var(--muted)" }}>
           繋いだのにツールが見つからないときは、名前を <strong>kotsukotsu</strong>（半角英数）にして追加し直してください。
+        </div>
+      </div>
+
+      {/* ---------- explainer video (ボタンで繋げなかった人向けに、接続の欄の下に置く) ---------- */}
+      <div className="mb-6 rounded-[12px] border p-5" style={{ borderColor: "var(--border)" }}>
+        <div className="mb-3 text-[14px] font-bold" style={{ color: "var(--foreground)" }}>
+          使い方動画（AI接続）
+        </div>
+        {/* 手順画像と同じ幅 (360px) に揃える。カード幅いっぱいだと画面の縦を全部取る */}
+        <div className="overflow-hidden rounded-[10px] border" style={{ borderColor: "var(--border)", position: "relative", width: "min(100%, 360px)", aspectRatio: "16 / 9" }}>
+          <iframe
+            src="https://www.loom.com/embed/9589122229694a0db9c4f40acc4ad86e"
+            title="こつこつ AI接続の使い方"
+            allow="fullscreen"
+            allowFullScreen
+            style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", border: "none" }}
+          />
         </div>
       </div>
 

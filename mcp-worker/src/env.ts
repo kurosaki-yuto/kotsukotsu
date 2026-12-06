@@ -28,6 +28,8 @@ export interface Env {
   KATA_GITHUB_REPO?: string;
   KATA_GITHUB_TOKEN?: string;
   KATA_GITHUB_BRANCH?: string;
+  /** ChatGPT のプラグイン申請のドメイン確認の値 (/.well-known/openai-apps-challenge で返す)。秘密ではない */
+  OPENAI_APPS_CHALLENGE?: string;
 }
 
 // Tools that change data — after these run, nudge the realtime worker so every

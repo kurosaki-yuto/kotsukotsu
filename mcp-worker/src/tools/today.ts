@@ -139,12 +139,11 @@ export const todayTools: Record<string, ToolDef> = {
   // 空を返していた (データが無いのではなく線が繋がっていなかった)。
   list_today: {
     description:
-      "List everything scheduled for a given day (today_date). Defaults to today " +
-      "in the workspace timezone (workspaces.timezone, default Asia/Tokyo). " +
-      "Each row carries type: \"goal\" (the live model — what set_today and the app write) " +
-      "or type: \"node\" (legacy outliner rows). done は status='done' / completed_at で判定できる。",
+      "指定した日 (today_date) に入っているものを全部返す。日付の省略時はワークスペースのタイムゾーン " +
+      "(workspaces.timezone、既定 Asia/Tokyo) での今日。各行の type は \"goal\" (今の形。今日に入れたゴール・タスク) " +
+      "か \"node\" (旧アウトライナーの行)。済みかどうかは status='done' / completed_at で分かる。",
     schema: z.object({
-      date: z.string().optional().describe("YYYY-MM-DD; defaults to today in the workspace timezone"),
+      date: z.string().optional().describe("YYYY-MM-DD。省略時はワークスペースのタイムゾーンでの今日"),
     }),
     handler: async (args, env, wsId, auth) => {
       const date = args.date ?? (await workspaceToday(env.DB, wsId)).date;
@@ -192,8 +191,8 @@ export const todayTools: Record<string, ToolDef> = {
     description:
       "自分が担当している未完了のタスク (未完了の子を持たない一番下のもの) を、優先の順で返す。" +
       "順番: 今日に入れたもの → 期限切れ・今日まで → 進行中 → 期限が3日以内 → その他。各行の why がどれに当たるか。" +
-      "今日の予定を組む・今日やることを選ぶときは list_goals ではなくこれを使う。completion_criteria / current_state は先頭300字。" +
-      "他のメンバーの分は member に名前 (姓だけ・スペース抜きでも可) かメールを渡す。メンバーごとに1回ずつ呼ぶ。" +
+      "completion_criteria / current_state は先頭300字。" +
+      "他のメンバーの分は member に名前 (姓だけ・スペース抜きでも可) かメールを渡す。1回に返すのは1人分。" +
       "見える範囲は今までどおり (担当範囲が決まっている人は、その範囲のタスクだけ)。" +
       "複数のワークスペースに所属している人は、workspace を渡さなければ所属する全ワークスペースから集め、各行に workspace (id・名前) を付けて返す。1つに絞るときは workspace を渡す。",
     schema: z.object({
@@ -246,8 +245,8 @@ export const todayTools: Record<string, ToolDef> = {
   list_my_turn: {
     description:
       "自分 (または member で指定したメンバー) の番になっている未完了タスクを返す。各タスクの現状の「ボール:」の行に、その人の名前 (フルネームか姓) が書かれているもの。" +
-      "direct=true は「ボール: 黒崎 (…)」のように持ち主として書かれたもの、false は「ボール: こちら (黒崎の判断待ち)」のように括弧の中に出るもの。" +
-      "「私の番は」「返事待ちになっているのは」と聞かれたらこれを使う。期限があるもの → 持ち主として書かれたもの → 現状が新しい順。" +
+      "direct=true は「ボール: 山田 (…)」のように持ち主として書かれたもの、false は「ボール: こちら (山田の判断待ち)」のように括弧の中に出るもの。" +
+      "並びは 期限があるもの → 持ち主として書かれたもの → 現状が新しい順。" +
       "複数のワークスペースに所属している人は、workspace を渡さなければ所属する全ワークスペースから集め、各行に workspace (id・名前) を付けて返す。1つに絞るときは workspace を渡す。",
     schema: z.object({
       member: z.string().optional().describe("誰の番か。名前 (姓だけでも可) かメール。省略時は接続している本人"),
@@ -277,12 +276,12 @@ export const todayTools: Record<string, ToolDef> = {
 
   set_today: {
     description:
-      "Schedule one item for a day, or clear it. Pass date = null to remove it from any day. " +
-      "id はゴール(タスク)の id でも、旧アウトライナーの node id でもよい — 先にゴールとして探し、無ければ node として扱う。",
+      "1件をある日の予定に入れる、または外す。date = null でどの日からも外す。" +
+      "id はゴール (タスク) の id でも、旧アウトライナーの node id でもよい。先にゴールとして探し、無ければ node として扱う。",
     schema: z.object({
-      id: z.string().min(1).optional().describe("Goal (task) id, or legacy node id"),
-      nodeId: z.string().min(1).optional().describe("旧引数名。id と同じ扱い (既存の呼び出しのために残してある)"),
-      date: z.string().nullable().describe("YYYY-MM-DD, or null to clear"),
+      id: z.string().min(1).optional().describe("ゴール (タスク) の id、または旧アウトライナーの node id"),
+      nodeId: z.string().min(1).optional().describe("旧引数名。id と同じ扱い"),
+      date: z.string().nullable().describe("YYYY-MM-DD。null で外す"),
     }),
     handler: async (args, env, wsId, auth) => {
       const id: string | undefined = args.id ?? args.nodeId;

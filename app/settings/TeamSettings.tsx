@@ -64,7 +64,7 @@ export function TeamSettings(props: {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[680px] flex-col gap-5">
+    <div className="flex w-full flex-col gap-5">
         {/* profile card (current user's own avatar) */}
         <section className="card p-4 md:p-6">
           <h2 className="mb-5 text-base font-bold">プロフィール</h2>

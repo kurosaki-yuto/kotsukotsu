@@ -27,6 +27,8 @@ export type Project = {
   stalled_note?: string | null;
   // 親の完了の基準のうち、このタスクで埋める行 (0031。MCP の add_subtask の closes)
   closes_criteria?: string | null;
+  // 見える範囲の上の親 (名前だけ・閲覧のみ)。トップのツリーで何に紐づくかを見せる用 (/api/goals?context=1)
+  context?: boolean;
 };
 export type Goal = Project;
 

@@ -144,7 +144,7 @@ export default function IntegrationGuide({ connectUrl, keyUrl, official }: { con
   const diag = diagnosePrompt();
 
   return (
-    <section className="card max-w-[760px] p-4 md:p-6">
+    <section className="card p-4 md:p-6">
       <h2 className="mb-1.5 text-base font-bold">連携ガイド</h2>
       <p className="text-[13px] leading-relaxed" style={{ color: "var(--muted)" }}>
         こつこつ自体には、Chatwork やメールと繋ぐ機能はありません。連携は AI の側に入れます。
@@ -217,7 +217,7 @@ export default function IntegrationGuide({ connectUrl, keyUrl, official }: { con
           <Card>
             <div className="text-[14.5px] font-bold">Claude（デスクトップ・Web・スマホ）</div>
             <p className="mt-1.5 text-[13px] leading-relaxed" style={{ color: "var(--foreground-soft)" }}>
-              会話しながらタスクを砕く・現状を書くのに向いています。こつこつは「カスタムコネクタ」で追加します（手順は「APIキー」タブ）。
+              会話しながらタスクを砕く・現状を書くのに向いています。こつこつは「カスタムコネクタ」で追加します（手順は「AIと繋ぐ」タブ）。
               Gmail・カレンダー・ドライブなどのコネクタも同じ画面で足せます。
             </p>
             <div className="mt-3.5 flex flex-wrap gap-2">
@@ -228,7 +228,7 @@ export default function IntegrationGuide({ connectUrl, keyUrl, official }: { con
             </div>
             <details className="mt-3">
               <summary className="cursor-pointer text-[12.5px] font-bold" style={{ color: "var(--accent)" }}>画面で見る手順（3枚）</summary>
-              <Figure src="/guide/kotsukotsu-connect-url.png" alt="① こつこつの 設定 → APIキー で接続用URLをコピー (画面は kotukotu.app の場合)" />
+              <Figure src="/guide/kotsukotsu-connect-url.png" alt="① こつこつの 設定 → AIと繋ぐ で接続用URLをコピー (画面は kotukotu.app の場合)" />
               <Figure src="/guide/claude-add-menu.png" alt="② Claude の カスタマイズ → コネクタ → 右上の「追加」→「カスタムコネクタを追加」" />
               <Figure src="/guide/claude-custom-connector.png" alt="③ 名前に「こつこつ」、URL に接続用URLを貼って「続ける」→ こつこつにログイン" />
             </details>

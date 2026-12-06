@@ -1,21 +1,41 @@
-MIT License
+こつこつ ソースコード利用許諾 (Kotsukotsu Source License 1.0)
 
 Copyright (c) 2026 合同会社もちもつ (mochimotsu LLC)
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+この文書は、「こつこつ」のソースコード、画面、文書その他このリポジトリに含まれるもの
+(以下「本ソフトウェア」) を使うときの条件です。本ソフトウェアを複製・改変・利用した人
+(以下「利用者」) は、この条件に同意したものとみなします。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+第1条 (連絡なしで無料でできること)
+利用者は、次の範囲であれば、連絡なしに無料で本ソフトウェアを複製・改変・利用できます。
+  1. 自社 (個人の場合は自分) の業務のために、自社が管理する環境に立ち上げて使うこと
+  2. 学習・研究・評価のために使うこと
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+第2条 (事前の連絡と許諾が要ること)
+次のいずれかに当たる利用 (以下「商用提供」) をするときは、始める前に当社へ連絡し、
+書面または電子メールで許諾を得てください。有償か無償かは問いません。
+  1. 本ソフトウェアまたはその改変物を、第三者が使うサービス (クラウドサービス・SaaS など) として提供すること
+  2. 本ソフトウェアまたはその改変物を、販売・再配布・再許諾すること
+  3. 他社のために本ソフトウェアを立ち上げ・設定・運用し、対価を受け取ること
+  4. 本ソフトウェアのソースコードの全部または一部を使って、本ソフトウェアと同じ種類の製品・サービスを作り、第三者に提供すること
+
+連絡先: info@kotukotu-ai.com / https://kotukotu-ai.com/contact
+
+第3条 (表示)
+本ソフトウェアまたはその改変物を複製するときは、上の著作権表示とこの文書の全文を残してください。
+
+第4条 (違反したとき)
+1. 利用者が許諾を得ずに商用提供をしたとき、または第3条を守らなかったときは、
+   この文書による利用の許可はその時点で終わります。
+2. 当社は、その利用者に対し、利用の差止め、損害賠償 (本来受け取るべき利用料に相当する額を含みます)
+   その他法令に基づく措置を求めることができます。
+
+第5条 (保証しないこと)
+本ソフトウェアは現状のまま提供します。当社は、本ソフトウェアに誤りがないこと、特定の目的に合うこと、
+第三者の権利を侵害しないことを保証しません。本ソフトウェアの利用によって生じた損害について、
+当社は、当社の故意または重大な過失による場合を除き、責任を負いません。
+
+第6条 (準拠法・管轄)
+この文書は日本法に従って解釈します。この文書に関する争いは、大阪地方裁判所を第一審の専属的合意管轄裁判所とします。
+
+制定: 2026年12月6日

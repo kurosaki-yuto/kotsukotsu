@@ -383,7 +383,8 @@ export function ItemRow({
 
         {/* 「完了 3/8」。この下の何件が終わったのかを開かずに出し、
             完了が1件でもあれば、この行だけ出す/隠すを切り替えられるようにする */}
-        {stat && stat.total > 0 && (
+        {/* 閲覧のみの上の親は、見えている子だけを数えた件数になるので出さない */}
+        {stat && stat.total > 0 && !isContext && (
           stat.done > 0 ? (
             <button
               type="button"

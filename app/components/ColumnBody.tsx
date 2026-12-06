@@ -1,7 +1,7 @@
 import type * as React from "react";
 
 // コラム本文 (app/lib/columns.ts) の簡易 markdown を描く。設定の連携ガイドと公開ページ /column の両方で使う。
-// 対応: ## / ### 見出し、- 箇条書き、1. 番号付き、``` コードブロック、> 引用、**太字**、`コード`、[文字](URL)、空行で段落。
+// 対応: ## / ### 見出し、- 箇条書き、1. 番号付き、``` コードブロック、> 引用、| 表 |（1行目が見出し・2行目が |---|）、**太字**、`コード`、[文字](URL)、空行で段落。
 // 画像は1行で ![説明](/path.png)。説明は画像の下に出る。スマホ用を分けるときは ![説明](/wide.svg|/tall.svg)。
 // 原稿は自分たちで書くものだけなので、HTML はそのまま文字として出す (dangerouslySetInnerHTML は使わない)。
 
@@ -45,6 +45,25 @@ export function Figure({ src, alt, mobileSrc }: { src: string; alt: string; mobi
   );
 }
 
+// ## 見出しの id (目次から飛ぶ先)。見出しの文字から作るので、本文を分けて描いても同じ id になる
+export function headingId(text: string): string {
+  return `h-${text.replace(/\*\*|`/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim().replace(/\s+/g, "-")}`;
+}
+
+// 本文の ## 見出しの一覧 (``` の中は数えない)
+export function headings(body: string): { id: string; text: string }[] {
+  const out: { id: string; text: string }[] = [];
+  let fence = false;
+  for (const l of body.split("\n")) {
+    if (l.startsWith("```")) fence = !fence;
+    else if (!fence && l.startsWith("## ")) {
+      const t = l.slice(3);
+      out.push({ id: headingId(t), text: t.replace(/\*\*|`/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim() });
+    }
+  }
+  return out;
+}
+
 export default function ColumnBody({ body }: { body: string }) {
   const lines = body.replace(/\r\n/g, "\n").split("\n");
   const blocks: React.ReactNode[] = [];
@@ -70,7 +89,7 @@ export default function ColumnBody({ body }: { body: string }) {
       continue;
     }
     if (line.startsWith("### ")) { blocks.push(<h3 key={key} className="col-h3">{inline(line.slice(4), key)}</h3>); i++; continue; }
-    if (line.startsWith("## ")) { blocks.push(<h2 key={key} className="col-h2">{inline(line.slice(3), key)}</h2>); i++; continue; }
+    if (line.startsWith("## ")) { blocks.push(<h2 key={key} id={headingId(line.slice(3))} className="col-h2">{inline(line.slice(3), key)}</h2>); i++; continue; }
     if (/^- /.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^- /.test(lines[i])) items.push(lines[i++].slice(2));
@@ -79,8 +98,29 @@ export default function ColumnBody({ body }: { body: string }) {
     }
     if (/^\d+\. /.test(line)) {
       const items: string[] = [];
+      // 画像を挟んで番号を続けるとき (1. 2. → 画像 → 3.) のため、書いた番号から始める
+      const start = Number(line.match(/^(\d+)\./)?.[1] ?? 1);
       while (i < lines.length && /^\d+\. /.test(lines[i])) items.push(lines[i++].replace(/^\d+\. /, ""));
-      blocks.push(<ol key={key} className="col-ol">{items.map((t, j) => <li key={j}>{inline(t, `${key}-${j}`)}</li>)}</ol>);
+      blocks.push(<ol key={key} className="col-ol" start={start}>{items.map((t, j) => <li key={j}>{inline(t, `${key}-${j}`)}</li>)}</ol>);
+      continue;
+    }
+    if (line.startsWith("|")) {
+      // 表。区切りの行 (|---|---|) は飛ばし、最初の行を見出しにする。狭い画面では表だけ横にずらせる
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].startsWith("|")) {
+        const cells = lines[i].trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+        if (!cells.every((c) => /^:?-{3,}:?$/.test(c))) rows.push(cells);
+        i++;
+      }
+      const [head = [], ...rest] = rows;
+      blocks.push(
+        <div key={key} className="col-table-wrap">
+          <table className="col-table">
+            <thead><tr>{head.map((c, j) => <th key={j} scope="col">{inline(c, `${key}-h${j}`)}</th>)}</tr></thead>
+            <tbody>{rest.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c, `${key}-${ri}-${j}`)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>,
+      );
       continue;
     }
     if (line.startsWith("> ")) {
@@ -90,7 +130,7 @@ export default function ColumnBody({ body }: { body: string }) {
       continue;
     }
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{2,3} |- |\d+\. |> |```|!\[)/.test(lines[i])) para.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !/^(#{2,3} |- |\d+\. |> |```|!\[|\|)/.test(lines[i])) para.push(lines[i++]);
     blocks.push(<p key={key} className="col-p">{inline(para.join(""), key)}</p>);
   }
   return <div className="col-body">{blocks}</div>;

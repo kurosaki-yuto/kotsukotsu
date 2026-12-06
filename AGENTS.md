@@ -1,7 +1,11 @@
 <!-- BEGIN:nextjs-agent-rules -->
+
 # This is NOT the Next.js you know
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
 <!-- END:nextjs-agent-rules -->
 
 # 「立ち上げて」「セットアップして」と頼まれたら
@@ -47,7 +51,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 1. 最後に出る「こつこつ」の URL を利用者に渡し、ブラウザで開いて「新規登録」してもらう。
    **パスワードは利用者本人が入れる。AI が代わりにアカウントを作らない**
-2. Claude から使えるようにする: 利用者に 設定 → APIキー の「接続用URL」をコピーしてもらい、`claude mcp add --transport http --scope user kotsukotsu <接続用URL>` を実行する。
+2. Claude から使えるようにする: 利用者に 設定 → AIと繋ぐ の「接続用URL」をコピーしてもらい、`claude mcp add --transport http --scope user kotsukotsu <接続用URL>` を実行する。
    キー入りなので、コマンドやキーをファイル・コミット・ログに残さない。claude.ai で使うときは同じ画面の「接続用URL」をカスタムコネクタに貼る
 3. 繋がったら、`list_goals` などのツールで読み書きできることを確かめて完了を伝える
 4. ほかのツール (Chatwork・Notion・GitHub・Gmail など) も AI に繋ぎたいと言われたら、こつこつの 設定 → 連携ガイド の
@@ -118,7 +122,7 @@ SQL 内で解決してバインドしない (`memberRelevantGoalIds` / `goalVisi
 管理者なら全部、招待の範囲 (`workspace_members.scope_goal_id`) があればそれ、無ければ担当
 (`goal_members`) のゴール。Web は `app/lib/server/workspace.ts` の `viewRoots` / `goalVisible` /
 `trimAncestors`、MCP は `mcp-worker/src/lib.ts` の `scopeRoots` / `goalInScope`。ゴールを読む・書く
-ルートは必ず `goalVisible` (か `requireGoalEdit`) を通す。上の親は名前も返さない (パンくず・一覧とも)。
+ルートは必ず `goalVisible` (か `requireGoalEdit`) を通す。上の親は中身を返さない。ただし「何に紐づくか」を見せるため、見える根の上の鎖だけは名前のみ・閲覧のみ (`context: true`) で返す (トップのツリー `/api/goals?context=1` とパンくず `trimAncestors`。2026-12-04 黒崎許可)。上の親を開く・書く・子を足すは今までどおり `goalVisible` で 404。MCP は `get_goal` の `ancestors` (範囲の外の親は名前だけ・`read_only: true`、`mcp-worker/src/tools/goals.ts` の `ancestorChain`)。
 画面側の絞り込み (`tree.ts pruneToAssigned`) は見た目の都合で、門はサーバー側。
 
 ## 自己診断

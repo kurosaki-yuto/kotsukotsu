@@ -6,6 +6,9 @@ import { getGoal, updateGoal, archiveGoal, createResource, getMe, listMembers, c
 import type { Goal, Resource, Member, ChatMessage } from "../../lib/db";
 import type { Me, GoalMember } from "../../lib/addness";
 import AgentLaunch from "../../components/AgentLaunch";
+
+// コツコツトーク(ロープレ練習)の置き場所。NEXT_PUBLIC_KOTSUKOTSU_TALK_URL で変える (既定は kotukotu.app/talk。手元で試すなら http://localhost:4317)
+const TALK_URL = process.env.NEXT_PUBLIC_KOTSUKOTSU_TALK_URL || "/talk";
 import AutoGrowTextarea from "../../components/AutoGrowTextarea";
 import { I } from "../../components/goal/Icon";
 import { SubTree } from "../../components/goal/SubTree";
@@ -40,7 +43,7 @@ export default function GoalDetail() {
   const [members, setMembers] = useState<Member[]>([]);
 
   // recursive child items (subtasks == child goals)
-  const [ancestors, setAncestors] = useState<{ id: string; name: string }[]>([]);
+  const [ancestors, setAncestors] = useState<{ id: string; name: string; context?: boolean }[]>([]);
   const [children, setChildren] = useState<Goal[]>([]);
   const [steps, setSteps] = useState<TaskStep[]>([]);
   const [showDoneChildren, setShowDoneChildren] = useState(false);
@@ -357,7 +360,10 @@ export default function GoalDetail() {
               return (
                 <span key={a.id} className="flex items-center gap-1 min-w-0">
                   <span className="text-[var(--muted-soft)] shrink-0">›</span>
-                  {isLast ? (
+                  {a.context && !isLast ? (
+                    // 見える範囲の上の親: 何に紐づくかを見せるだけ (開けない・編集できない)
+                    <span className="truncate max-w-[10rem] text-[var(--muted-soft)] cursor-default" title={`${a.name}（閲覧のみ）`}>{a.name || "無題"}</span>
+                  ) : isLast ? (
                     <span className="font-bold text-[var(--foreground)] truncate max-w-[14rem]" title={a.name}>{a.name || "無題"}</span>
                   ) : (
                     <button onClick={() => router.push(`/goals/${a.id}`)} className="hover:text-[var(--foreground)] truncate max-w-[10rem]" title={a.name}>{a.name || "無題"}</button>
@@ -416,6 +422,20 @@ export default function GoalDetail() {
             <div className="flex items-center gap-2 shrink-0">
             {/* Claude / Codex をこのゴールの指示文入りで開く */}
             <AgentLaunch goalId={id} goalName={goal.name} />
+            {/* コツコツトーク(ロープレ練習)の型から作ったタスク: 完了の基準が「コツコツトーク: 〇〇 を N回…」 */}
+            {!selfDone && /^コツコツトーク[:：]/.test(goal.completion_criteria || "") && (
+              <a
+                href={`${TALK_URL}/?task=${encodeURIComponent(id)}`}
+                target="_blank"
+                rel="noopener"
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-bold border hover:bg-[var(--hover)] transition-colors"
+                style={{ borderColor: "var(--accent)", color: "var(--accent)" }}
+                title="コツコツトークでロープレを始める。結果はこのタスクに戻る"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z" /></svg>
+                ロープレで練習する
+              </a>
+            )}
             {selfDone ? (
               <div className="flex items-center gap-2 shrink-0">
                 <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-bold text-white" style={{ background: "var(--done)" }}>
@@ -563,7 +583,7 @@ export default function GoalDetail() {
 
         </div>
 
-        <CommentsPanel goalId={id} comments={comments} setComments={setComments} loadComments={loadComments} me={me} members={members} assignees={assignees} suppressNextCommentScrollRef={suppressNextCommentScrollRef} />
+        <CommentsPanel goalId={id} goalName={goal?.name ?? ""} workspaceId={(goal as { workspace_id?: string } | null)?.workspace_id ?? null} comments={comments} setComments={setComments} loadComments={loadComments} me={me} members={members} assignees={assignees} suppressNextCommentScrollRef={suppressNextCommentScrollRef} />
         </div>
       </div>
     </div>

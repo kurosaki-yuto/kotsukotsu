@@ -44,7 +44,7 @@ npm run setup:docker -- --domain tasks.example.com
 
 1. URL を開いて「新規登録」から最初のアカウントを作る (その人が管理者になる)
 2. 仲間は 設定 → 招待リンク から招く (2人目以降は招待リンクからしか登録できない)
-3. Claude から使うときは 設定 → APIキー の接続 URL を claude.ai のコネクタに貼る
+3. Claude から使うときは 設定 → AIと繋ぐ の接続 URL を claude.ai のコネクタに貼る
 
 ## 中で何が動いているか
 
