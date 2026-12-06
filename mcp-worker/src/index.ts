@@ -8,7 +8,7 @@
  * Transport: MCP Streamable HTTP, implemented statelessly inside the Worker
  * `fetch` handler (one JSON-RPC request per POST -> one JSON response). Tool
  * input schemas are authored with zod (the schema lib the @modelcontextprotocol/sdk
- * uses) and converted to JSON Schema with `zod-to-json-schema`, so each tool's
+ * uses) and converted to JSON Schema with zod's own `z.toJSONSchema`, so each tool's
  * advertised `inputSchema` matches the MCP wire spec exactly.
  *
  * Endpoints:
@@ -17,7 +17,7 @@
  *   /.well-known/oauth-*, /register, /authorize, /token -> OAuth (src/oauth.ts)
  */
 
-import { zodToJsonSchema } from "zod-to-json-schema";
+import { z } from "zod";
 // Same matcher the app uses for comment @mentions — one source of truth, so a
 // name that notifies someone in the app notifies them through MCP too.
 // 型 (誰かが終えたタスクのやり方) を、似たタスクを触る AI の返り値に添える。
@@ -47,9 +47,17 @@ const OWN_TOOLS = new Set(Object.keys(tools));
 
 const TOOLS_LIST = Object.entries(tools).map(([name, def]) => {
   // Inline schema (no $ref wrapper) — MCP clients expect a self-contained object.
-  const { $schema: _schema, ...inputSchema } = zodToJsonSchema(def.schema, {
-    $refStrategy: "none",
-    target: "jsonSchema7",
+  // io: "input" = 省略できる (default 付き) 欄を必須にしない。reused: "inline" = $ref を作らない
+  const { $schema: _schema, ...inputSchema } = z.toJSONSchema(def.schema, {
+    target: "draft-7",
+    io: "input",
+    reused: "inline",
+    unrepresentable: "any",
+    // 3 系 (zod-to-json-schema) と同じく、決まった欄を持つ object には「ほかの欄は無い」を付ける
+    override: (ctx) => {
+      const js = ctx.jsonSchema as Record<string, unknown>;
+      if (js.type === "object" && js.properties && js.additionalProperties === undefined) js.additionalProperties = false;
+    },
   }) as Record<string, unknown>;
   // Every tool (but list_workspaces) can target another workspace the person belongs to.
   if (name !== "list_workspaces") {
