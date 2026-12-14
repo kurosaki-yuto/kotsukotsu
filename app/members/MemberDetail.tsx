@@ -1,14 +1,18 @@
 "use client";
 
 // メンバー画面の右ペイン (選んだメンバーの詳細・配属タスク・権限・再設定リンク)。members/page.tsx から切り出し。
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { listMemberGoals, listGoals, assignGoalMember, unassignGoalMember, createResetLink, type ResetLinkResult, type MemberGoal } from "../lib/addness";
+import { assignGoalMember, unassignGoalMember, createResetLink, type ResetLinkResult } from "../lib/addness";
 import type { Member, Goal } from "../lib/db";
-import { Avatar, YouPill, formatJoined } from "./glyphs";
+import { Avatar, YouPill, ChevronGlyph, formatJoined } from "./glyphs";
+import type { Assignments } from "./goalGroups";
 
-export function MemberDetail({ member, admin, isYou, done, onError, onRemove, onToggleRole, onBack, onProgressChanged }: {
+export function MemberDetail({ member, assignments, loadFailed, loadAssignments, admin, isYou, done, onError, onRemove, onToggleRole, onBack }: {
   member: Member;
+  assignments: Assignments | null;
+  loadFailed: boolean;
+  loadAssignments: () => Promise<void>;
   admin: boolean;
   isYou: boolean;
   done: { today: number; week: number } | undefined;
@@ -16,7 +20,6 @@ export function MemberDetail({ member, admin, isYou, done, onError, onRemove, on
   onRemove: () => void;
   onToggleRole: () => void;
   onBack: () => void;
-  onProgressChanged: () => Promise<void> | void;
 }) {
   const router = useRouter();
   // パスワード再設定リンク (管理者が発行し、本人の登録メールアドレスへ送る)。メンバーを切り替えたら消す。
@@ -43,50 +46,16 @@ export function MemberDetail({ member, admin, isYou, done, onError, onRemove, on
     setTimeout(() => setResetCopied(false), 1500);
   };
 
-  // ---- 配属タスク (assigned tasks for the member member) ----
-  const [memberGoals, setMemberGoals] = useState<MemberGoal[]>([]);
-  const [allGoals, setAllGoals] = useState<Goal[]>([]);
+  const entry = assignments?.byMember.get(member.id);
+  const groups = entry?.groups ?? [];
+  const [editing, setEditing] = useState(false);
   const [assignGoalId, setAssignGoalId] = useState("");
   const [grantEdit, setGrantEdit] = useState(false);
   const [assignBusy, setAssignBusy] = useState(false);
 
-  const loadMemberGoals = useCallback(async (memberId: string) => {
-    try {
-      const rows = await listMemberGoals(memberId);
-      setMemberGoals(rows);
-    } catch (e: unknown) {
-      setMemberGoals([]);
-      onError(e instanceof Error ? e.message : String(e));
-    }
-  }, [onError]);
-
-  // メンバーを切り替えたら、そのメンバーの配属タスクを読み直し、入力欄と再設定リンクを消す
-  useEffect(() => {
-    setAssignGoalId("");
-    setGrantEdit(false);
-    setResetLink(null);
-    void loadMemberGoals(member.id);
-  }, [member.id, loadMemberGoals]);
-
-  // load the full goal list once (admin needs it for the assign dropdown)
-  useEffect(() => {
-    if (!admin) return;
-    let alive = true;
-    (async () => {
-      try {
-        const rows = await listGoals();
-        if (alive) setAllGoals(rows);
-      } catch {
-        /* tolerate; dropdown simply stays empty */
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [admin]);
-
-  // goals sorted parents-first with children indented under them
   const goalOptions = useMemo(() => {
+    if (!admin || !editing || !assignments) return [];
+    const allGoals = assignments.tree.filter((g) => !g.context);
     const byParent = new Map<string | null, Goal[]>();
     for (const g of allGoals) {
       const key = g.parent_goal_id ?? null;
@@ -108,7 +77,7 @@ export function MemberDetail({ member, admin, isYou, done, onError, onRemove, on
       if (!seen.has(g.id)) out.push({ goal: g, depth: 0 });
     }
     return out;
-  }, [allGoals]);
+  }, [admin, editing, assignments]);
 
   const handleAssign = async () => {
     if (!assignGoalId || assignBusy) return;
@@ -117,8 +86,7 @@ export function MemberDetail({ member, admin, isYou, done, onError, onRemove, on
       await assignGoalMember(assignGoalId, member.id, grantEdit);
       setAssignGoalId("");
       setGrantEdit(false);
-      await loadMemberGoals(member.id);
-      await onProgressChanged();
+      await loadAssignments();
       onError(null);
     } catch (err: unknown) {
       onError(err instanceof Error ? err.message : String(err));
@@ -128,13 +96,16 @@ export function MemberDetail({ member, admin, isYou, done, onError, onRemove, on
   };
 
   const handleUnassign = async (goalId: string) => {
+    if (assignBusy) return;
+    setAssignBusy(true);
     try {
       await unassignGoalMember(goalId, member.id);
-      await loadMemberGoals(member.id);
-      await onProgressChanged();
+      await loadAssignments();
       onError(null);
     } catch (err: unknown) {
       onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAssignBusy(false);
     }
   };
 
@@ -170,49 +141,56 @@ export function MemberDetail({ member, admin, isYou, done, onError, onRemove, on
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
+            <section className="min-w-0" aria-labelledby="member-goals">
+              <h2 id="member-goals" className="text-[16px] font-bold leading-tight">担当している目標</h2>
+              {loadFailed ? (
+                <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-[14px]">
+                  担当している目標を読み込めませんでした。
+                  <button type="button" className="chip" onClick={() => void loadAssignments()}>再読み込み</button>
+                </div>
+              ) : !assignments ? (
+                <p className="mt-3 text-[14px] text-[var(--muted)]" role="status">読み込み中…</p>
+              ) : groups.length === 0 ? (
+                <p className="mt-3 text-[14px] text-[var(--muted)]">{admin ? "現在、担当している目標はありません。" : "見える範囲に担当している目標はありません。"}</p>
+              ) : (
+                <div className="mt-3 flex flex-col gap-3">
+                  {groups.map(({ root, goals }) => (
+                    <div className="card overflow-hidden" key={root.id}>
+                      {root.id !== goals[0].id && (
+                        <h3 className="cjk bg-[var(--hover)] px-4 py-2 text-[13px] font-medium leading-normal text-[var(--foreground-soft)]">
+                          {root.name || "（無題）"}
+                        </h3>
+                      )}
+                      <ul className="divide-y divide-[var(--border)]">
+                        {goals.map((g) => (
+                          <li key={g.id}>
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/goals/${g.id}`)}
+                              className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[var(--hover)]"
+                            >
+                              <span className="cjk min-w-0 text-[15px] font-semibold leading-normal">{g.name || "（無題）"}</span>
+                              <span className="shrink-0 text-[var(--muted)]"><ChevronGlyph /></span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px] tabular-nums text-[var(--muted)]">
               {done && (
                 <>
-                  <div className="card min-w-0 px-4 py-3 md:px-5 md:py-4">
-                    <div className="text-[12px]" style={{ color: "var(--muted)" }}>
-                      今日終えたタスク
-                    </div>
-                    <div className="mt-1 text-2xl font-semibold tabular-nums" style={{ color: "var(--done-strong)" }}>
-                      {done!.today}
-                    </div>
-                  </div>
-                  <div className="card min-w-0 px-4 py-3 md:px-5 md:py-4">
-                    <div className="text-[12px]" style={{ color: "var(--muted)" }}>
-                      今週終えたタスク
-                    </div>
-                    <div className="mt-1 text-2xl font-semibold tabular-nums" style={{ color: "var(--done-strong)" }}>
-                      {done!.week}
-                    </div>
-                  </div>
+                  <span>今日完了 {done.today}件</span>
+                  <span title="月曜日からの集計">今週完了 {done.week}件</span>
                 </>
               )}
-              <div className="card min-w-0 px-4 py-3 md:px-5 md:py-4">
-                <div className="text-[12px]" style={{ color: "var(--muted)" }}>
-                  達成ポイント
-                </div>
-                <div className="mt-1 text-2xl font-semibold tabular-nums" style={{ color: "var(--foreground)" }}>
-                  {member.points}
-                </div>
-              </div>
-              <div className="card min-w-0 px-4 py-3 md:px-5 md:py-4">
-                <div className="text-[12px]" style={{ color: "var(--muted)" }}>
-                  連続日数
-                </div>
-                <div className="mt-1 text-2xl font-semibold tabular-nums" style={{ color: "var(--foreground)" }}>
-                  {member.streak}
-                </div>
-              </div>
+              <span>達成ポイント {member.points}</span>
+              <span>連続 {member.streak}日</span>
             </div>
-            {done && (
-              <p className="-mt-3 text-[11px] leading-relaxed" style={{ color: "var(--muted)" }}>
-                今週は月曜から。数え方はタスク画面の「終えたタスク」と同じです。
-              </p>
-            )}
 
             {admin && !isYou && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -263,83 +241,80 @@ export function MemberDetail({ member, admin, isYou, done, onError, onRemove, on
               </div>
             )}
 
-            {/* 配属タスク (assigned tasks) */}
-            <div className="flex flex-col gap-3">
-              <div className="text-[13px] font-semibold" style={{ color: "var(--foreground)" }}>
-                配属タスク
-              </div>
-
-              {memberGoals.length === 0 ? (
-                <div className="text-[13px]" style={{ color: "var(--muted)" }}>
-                  まだアサインされていません
-                </div>
-              ) : (
-                <ul className="flex flex-col gap-1.5">
-                  {memberGoals.map((g) => (
-                    <li
-                      key={g.id}
-                      className="card flex items-center gap-2 px-3 py-2"
-                    >
-                      <span className="shrink-0 text-[15px] leading-none">{g.emoji ?? "・"}</span>
-                      <button
-                        type="button"
-                        onClick={() => router.push(`/goals/${g.id}`)}
-                        className="min-w-0 flex-1 break-words text-left text-[14px] font-medium hover:underline"
-                        style={{ color: "var(--foreground)" }}
-                      >
-                        {g.name}
-                      </button>
-                      {admin && (
+            {admin && assignments && !loadFailed && (
+              <div className="min-w-0 border-t border-[var(--border)] pt-3">
+                <button
+                  type="button"
+                  className="flex min-h-11 items-center gap-1.5 text-[14px] font-semibold"
+                  aria-expanded={editing}
+                  onClick={() => setEditing((open) => !open)}
+                >
+                  <span className={editing ? "rotate-90" : undefined}><ChevronGlyph /></span>
+                  配属の変更
+                </button>
+                {editing && (
+                  <div className="flex min-w-0 flex-col gap-3">
+                    <div className="flex flex-col gap-2 pt-1">
+                      <div className="flex items-center gap-2">
+                        <select
+                          aria-label="配属する目標・タスク"
+                          value={assignGoalId}
+                          onChange={(e) => setAssignGoalId(e.target.value)}
+                          className="w-0 min-w-0 flex-1 rounded-lg px-3 py-2 text-[14px] focus:outline-none border"
+                          style={{ background: "var(--hover)", borderColor: "var(--border)", color: "var(--foreground)" }}
+                        >
+                          <option value="">目標・タスクを選択…</option>
+                          {goalOptions.map(({ goal, depth }) => (
+                            <option key={goal.id} value={goal.id}>
+                              {`${"　".repeat(depth)}${goal.emoji ? `${goal.emoji} ` : ""}${goal.name}`}
+                            </option>
+                          ))}
+                        </select>
                         <button
                           type="button"
-                          className="shrink-0 text-[12px] font-medium"
-                          style={{ color: "var(--danger)" }}
-                          onClick={() => void handleUnassign(g.id)}
+                          className="btn-dark flex-none"
+                          disabled={!assignGoalId || assignBusy}
+                          onClick={() => void handleAssign()}
                         >
-                          解除
+                          {assignBusy ? "配属中…" : "配属"}
                         </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {admin && (
-                <div className="flex flex-col gap-2 pt-1">
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={assignGoalId}
-                      onChange={(e) => setAssignGoalId(e.target.value)}
-                      className="w-0 min-w-0 flex-1 rounded-lg px-3 py-2 text-[14px] focus:outline-none border"
-                      style={{ background: "var(--hover)", borderColor: "var(--border)", color: "var(--foreground)" }}
-                    >
-                      <option value="">タスクを選択…</option>
-                      {goalOptions.map(({ goal, depth }) => (
-                        <option key={goal.id} value={goal.id}>
-                          {`${"　".repeat(depth)}${goal.emoji ? `${goal.emoji} ` : ""}${goal.name}`}
-                        </option>
+                      </div>
+                      <label className="flex items-center gap-2 text-[13px]" style={{ color: "var(--muted)" }}>
+                        <input
+                          type="checkbox"
+                          checked={grantEdit}
+                          onChange={(e) => setGrantEdit(e.target.checked)}
+                        />
+                        編集権限を付与
+                      </label>
+                    </div>
+                    <h3 className="mt-2 text-[13px] font-semibold">配属中の目標・タスク（完了を含む）</h3>
+                    <ul className="divide-y divide-[var(--border)]">
+                      {entry?.goals.map((g) => (
+                        <li key={g.id} className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => router.push(`/goals/${g.id}`)}
+                            className="cjk min-h-11 min-w-0 flex-1 py-2 text-left text-[14px] leading-normal hover:underline"
+                          >
+                            {g.status === "done" && <span className="mr-2 text-[12px] text-[var(--done-strong)]">完了</span>}
+                            {g.name || "（無題）"}
+                          </button>
+                          <button
+                            type="button"
+                            className="min-h-11 shrink-0 px-2 text-[13px] font-medium text-[var(--danger)]"
+                            disabled={assignBusy}
+                            onClick={() => void handleUnassign(g.id)}
+                          >
+                            解除
+                          </button>
+                        </li>
                       ))}
-                    </select>
-                    <button
-                      type="button"
-                      className="btn-dark flex-none"
-                      disabled={!assignGoalId || assignBusy}
-                      onClick={() => void handleAssign()}
-                    >
-                      {assignBusy ? "配属中…" : "配属"}
-                    </button>
+                    </ul>
                   </div>
-                  <label className="flex items-center gap-2 text-[13px]" style={{ color: "var(--muted)" }}>
-                    <input
-                      type="checkbox"
-                      checked={grantEdit}
-                      onChange={(e) => setGrantEdit(e.target.checked)}
-                    />
-                    編集権限を付与
-                  </label>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
   );
 }

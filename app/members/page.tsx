@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { listMembers, createInvite, removeMember, updateMember, getMe, getMemberTaskProgress, getDoneCounts, type Me, type MemberProgress } from "../lib/addness";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listMembers, listGoals, listGoalMembersAll, createInvite, removeMember, updateMember, getMe, getDoneCounts, type Me } from "../lib/addness";
 import type { Member } from "../lib/db";
 import { useAutoRefresh } from "../lib/useAutoRefresh";
 import { MemberDetail } from "./MemberDetail";
-import { Avatar, YouPill, StatPill, PersonPlusGlyph, TrophyGlyph, ThumbsUpGlyph, CalendarGlyph, CheckGlyph, AlertGlyph, ChevronGlyph } from "./glyphs";
+import { indexAssignments, type Assignments } from "./goalGroups";
+import { Avatar, YouPill, StatPill, PersonPlusGlyph, TrophyGlyph, AlertGlyph, ChevronGlyph } from "./glyphs";
 
 export default function MembersPage() {
   const [members, setMembers] = useState<Member[]>([]);
@@ -14,7 +15,6 @@ export default function MembersPage() {
   // ランキングの並べ方。既定は今日終えたタスクの数 (同数は名前順)
   const [rankBy, setRankBy] = useState<"today" | "week" | "points">("today");
   const [pendingOnly, setPendingOnly] = useState(false);
-  const [progress, setProgress] = useState<Record<string, MemberProgress>>({});
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"member" | "admin">("member");
@@ -33,19 +33,24 @@ export default function MembersPage() {
     [meEmail]
   );
 
-  // admin dashboard: who still has undone assigned tasks
-  const loadProgress = useCallback(async () => {
-    if (!admin) { setProgress({}); return; }
+  const [assignments, setAssignments] = useState<Assignments | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const request = useRef(0);
+  const loadAssignments = useCallback(async () => {
+    const current = ++request.current;
+    setLoadFailed(false);
     try {
-      const rows = await getMemberTaskProgress();
-      setProgress(Object.fromEntries(rows.map((r) => [r.id, r])));
+      const [tree, byGoal] = await Promise.all([listGoals({ context: true }), listGoalMembersAll()]);
+      if (current === request.current) setAssignments(indexAssignments(tree, byGoal));
     } catch {
-      /* tolerate; badges simply stay hidden */
+      if (current !== request.current) return;
+      setAssignments(null);
+      setLoadFailed(true);
     }
-  }, [admin]);
+  }, []);
   useEffect(() => {
-    void loadProgress();
-  }, [loadProgress]);
+    if (!request.current) void loadAssignments();
+  }, [loadAssignments]);
 
   // 今日・今週に終えたタスクの数 (タスク画面の「終えたタスク」と同じ /api/done-counts)。数はメンバー全員が全員分見られる
   const [done, setDone] = useState<Record<string, { today: number; week: number }>>({});
@@ -95,9 +100,11 @@ export default function MembersPage() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    let base = q ? members.filter((m) => m.name.toLowerCase().includes(q)) : members;
-    if (pendingOnly) base = base.filter((m) => (progress[m.id]?.pending ?? 0) > 0);
-    if (pendingOnly) return [...base].sort((a, b) => (progress[b.id]?.pending ?? 0) - (progress[a.id]?.pending ?? 0));
+    const base = q ? members.filter((m) => m.name.toLowerCase().includes(q)) : members;
+    if (pendingOnly && assignments) {
+      const pending = (m: Member) => assignments.byMember.get(m.id)?.pending ?? 0;
+      return base.filter((m) => pending(m) > 0).sort((a, b) => pending(b) - pending(a));
+    }
     if (ranking) {
       // 順位を付けるので「あなた」を先頭に浮かせない
       const score = (m: Member) => (rankBy === "points" ? m.points : (doneOf(m)?.[rankBy] ?? 0));
@@ -106,7 +113,7 @@ export default function MembersPage() {
     if (!meEmail) return base;
     // float the current viewer to the top by email match (stable for everyone else)
     return [...base].sort((a, b) => Number(isYou(b)) - Number(isYou(a)));
-  }, [members, query, meEmail, isYou, pendingOnly, progress, ranking, rankBy, doneOf]);
+  }, [members, query, meEmail, isYou, pendingOnly, assignments, ranking, rankBy, doneOf]);
 
   const selected = useMemo(
     () => members.find((m) => m.id === selectedId) ?? null,
@@ -208,7 +215,7 @@ export default function MembersPage() {
           <button
             type="button"
             className={`chip flex-none${ranking ? " active" : ""}`}
-            onClick={() => setRanking((v) => !v)}
+            onClick={() => { setPendingOnly(false); setRanking((v) => !v); }}
           >
             <TrophyGlyph />
             ランキング
@@ -217,8 +224,9 @@ export default function MembersPage() {
             <button
               type="button"
               className={`chip flex-none${pendingOnly ? " active" : ""}`}
-              onClick={() => setPendingOnly((v) => !v)}
-              title="配属タスクが未完了のメンバーだけ表示"
+              disabled={!assignments}
+              onClick={() => { setRanking(false); setPendingOnly((v) => !v); }}
+              title="未完了の目標・タスクがあるメンバーだけ表示"
             >
               <AlertGlyph />
               未完了
@@ -296,6 +304,13 @@ export default function MembersPage() {
           </div>
         )}
 
+        {loadFailed && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 px-4 py-2 text-[13px]">
+            担当している目標を読み込めませんでした。
+            <button type="button" className="chip" onClick={() => void loadAssignments()}>再読み込み</button>
+          </div>
+        )}
+
         {/* member rows */}
         <div className="flex-1 min-h-0 overflow-y-auto pb-24 md:pb-0">
           {filtered.length === 0 ? (
@@ -305,6 +320,9 @@ export default function MembersPage() {
           ) : (
             filtered.map((m, i) => {
               const active = m.id === selectedId;
+              const entry = assignments?.byMember.get(m.id);
+              const goals = entry?.groups.flatMap((group) => group.goals) ?? [];
+              const count = rankBy === "points" ? m.points : doneOf(m)?.[rankBy];
               return (
                 <button
                   key={m.id}
@@ -328,43 +346,32 @@ export default function MembersPage() {
                     </span>
                   )}
                   <Avatar member={m} size={40} />
-                  {/* 名前を1行目、数字を2行目に置く (一覧の幅が狭く、横に並べると名前が潰れる) */}
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span className="min-w-0 break-words font-medium" style={{ color: "var(--foreground)" }}>
-                      {m.name}
-                    </span>
-                    {isYou(m) && <span className="flex-none"><YouPill /></span>}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {admin && (progress[m.id]?.pending ?? 0) > 0 && (
-                      <StatPill color="var(--danger)">
-                        <AlertGlyph />
-                        {progress[m.id]!.pending}
-                      </StatPill>
-                    )}
-                    {doneOf(m) && (() => {
-                      // 今週の数で並べているときは今週の数を出す
-                      const week = ranking && rankBy === "week";
-                      const n = week ? doneOf(m)!.week : doneOf(m)!.today;
-                      return (
-                        <span title={`${week ? "今週" : "今日"}終えたタスク ${n}件`}>
-                          <StatPill color={n ? "var(--done-strong)" : undefined}>
-                            <CheckGlyph />
-                            {week ? "今週" : "今日"} {n}
-                          </StatPill>
-                        </span>
-                      );
-                    })()}
-                    <StatPill>
-                      <ThumbsUpGlyph />
-                      {m.points}
-                    </StatPill>
-                    <StatPill>
-                      <CalendarGlyph />
-                      {m.streak}
-                    </StatPill>
-                  </div>
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="cjk min-w-0 font-medium text-[var(--foreground)]">{m.name}</span>
+                      {isYou(m) && <YouPill />}
+                      {pendingOnly && entry && <StatPill>未完了 {entry.pending}件</StatPill>}
+                      {ranking && (
+                        <StatPill>
+                          {rankBy === "points" ? "達成ポイント" : rankBy === "week" ? "今週完了" : "今日完了"}
+                          {count == null ? "—" : rankBy === "points" ? count : `${count}件`}
+                        </StatPill>
+                      )}
+                    </div>
+                    <div className="flex items-end gap-1.5 text-[13px] leading-normal text-[var(--muted)]">
+                      {loadFailed ? "担当を取得できません" : !assignments ? "読み込み中…" : !goals.length ? (
+                        admin ? "担当なし" : "見える範囲に担当なし"
+                      ) : (
+                        <>
+                          <span className="min-w-0">
+                            {goals.slice(0, 2).map((g) => (
+                              <span key={g.id} className="block truncate" title={g.name}>{g.name || "（無題）"}</span>
+                            ))}
+                          </span>
+                          {goals.length > 2 && <span className="shrink-0 text-[12px]">ほか{goals.length - 2}件</span>}
+                        </>
+                      )}
+                    </div>
                   </div>
                   <span className="flex-none" style={{ color: "var(--muted-soft)" }}>
                     <ChevronGlyph />
@@ -389,7 +396,11 @@ export default function MembersPage() {
           </div>
         ) : (
           <MemberDetail
+            key={selected.id}
             member={selected}
+            assignments={assignments}
+            loadFailed={loadFailed}
+            loadAssignments={loadAssignments}
             admin={!!admin}
             isYou={isYou(selected)}
             done={doneOf(selected)}
@@ -397,7 +408,6 @@ export default function MembersPage() {
             onRemove={() => void handleRemove(selected.id)}
             onToggleRole={() => void toggleRole(selected)}
             onBack={() => setSelectedId(null)}
-            onProgressChanged={loadProgress}
           />
         )}
       </section>

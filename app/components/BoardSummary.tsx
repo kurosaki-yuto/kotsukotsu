@@ -9,21 +9,22 @@ import {
 import { useAutoRefresh } from "../lib/useAutoRefresh";
 import { DoneCountsBody, myDoneToday } from "./DoneCounts";
 
-// タスク画面の上の段 (2026-11-02 黒崎「開いた状態やからスクロールずっとしなあかんのがクソめんどい」)。
-// 期限切れ・近い と 今日終えた を件数つきの札で出す (黒崎判断 2026-11-02: あなたの番・止まっている・閉じていい？ は盤に出さず、AI が status_report で会話で出す)。
+// 期限切れ・期限が近い・今日終えたを、件数付きで別々に表示する。
 // 開いた直後は全部閉じていて、すぐ下にゴールのツリーが見える。札を押すとその1つだけ下に開き、もう一度押すと閉じる。
-// 開け閉めは覚えない (毎回閉じた状態から始める)。0件の札は出さない。
+// 開け閉めは覚えない (毎回閉じた状態から始める)。期限の札は0件なら出さない。
 // 読み込みに失敗したら api() が上部のバナーで知らせる (空と区別するため)。前の表示は残す。
 export type DeadlineItem = { id: string; name: string; emoji: string | null; daysLeft: number };
-type Key = "deadlines" | "done";
+type Key = "overdue" | "upcoming" | "done";
 type Tone = { fg: string; border: string; bg: string };
 
 const TONE: Record<Key, Tone> = {
-  deadlines: { fg: "var(--foreground-soft)", border: "var(--border-strong)", bg: "var(--surface)" },
+  overdue: { fg: "#dc2626", border: "var(--border-strong)", bg: "var(--surface)" },
+  upcoming: { fg: "var(--foreground-soft)", border: "var(--border-strong)", bg: "var(--surface)" },
   done: { fg: "var(--done-strong)", border: "var(--done-border)", bg: "var(--done-soft)" },
 };
 const HINT: Record<Key, string> = {
-  deadlines: "あなたの担当で、期限切れか3日以内のもの",
+  overdue: "あなたの担当で、昨日までに期限を迎えたもの",
+  upcoming: "あなたの担当で、今日から3日後までに期限を迎えるもの",
   done: "メンバー全員の今日・今週の完了数",
 };
 
@@ -37,9 +38,11 @@ export default function BoardSummary({ myEmail, deadlines }: { myEmail: string |
   // 現状は AI が書き換えるので、戻ってきたとき・変更の知らせで読み直す (間隔は長め)
   useAutoRefresh(loadAll, { intervalMs: 60000 });
 
-  const overdue = deadlines.filter((d) => d.daysLeft < 0).length;
-  const chips: { key: Key; label: string; count: number; alert?: boolean }[] = [];
-  if (deadlines.length) chips.push({ key: "deadlines", label: overdue ? "期限切れ・近い" : "期限が近い", count: deadlines.length, alert: overdue > 0 });
+  const overdue = deadlines.filter((d) => d.daysLeft < 0);
+  const upcoming = deadlines.filter((d) => d.daysLeft >= 0);
+  const chips: { key: Key; label: string; count: number }[] = [];
+  if (overdue.length) chips.push({ key: "overdue", label: "期限切れ", count: overdue.length });
+  if (upcoming.length) chips.push({ key: "upcoming", label: "期限が近い", count: upcoming.length });
   if (done && done.members.length) chips.push({ key: "done", label: "今日終えた", count: myDoneToday(done, myEmail) });
   if (!chips.length) return null;
 
@@ -49,7 +52,7 @@ export default function BoardSummary({ myEmail, deadlines }: { myEmail: string |
 
   return (
     <div className="mb-6">
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="今見ておくもの">
+      <div className="flex flex-wrap gap-1.5 md:gap-2" role="tablist" aria-label="今見ておくもの">
         {chips.map((c) => {
           const t = TONE[c.key];
           const active = shown === c.key;
@@ -62,12 +65,12 @@ export default function BoardSummary({ myEmail, deadlines }: { myEmail: string |
               aria-controls="board-summary-panel"
               onClick={() => setOpen((v) => (v === c.key ? null : c.key))}
               title={HINT[c.key]}
-              className="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-bold cjk transition-colors"
+              className="flex min-h-[44px] md:min-h-0 items-center gap-1 md:gap-1.5 rounded-full border px-2 md:px-3 py-1.5 text-[12.5px] leading-[1.5] font-bold cjk transition-colors"
               style={{
-                color: c.alert ? "var(--danger)" : t.fg,
-                borderColor: active ? (c.alert ? "var(--danger)" : t.fg) : t.border,
+                color: t.fg,
+                borderColor: active ? t.fg : t.border,
                 background: active ? t.bg : "var(--surface)",
-                boxShadow: active ? `inset 0 0 0 1px ${c.alert ? "var(--danger)" : t.fg}` : undefined,
+                boxShadow: active ? `inset 0 0 0 1px ${t.fg}` : undefined,
               }}
             >
               {c.label}
@@ -79,7 +82,8 @@ export default function BoardSummary({ myEmail, deadlines }: { myEmail: string |
       {shown && tone && (
         <section id="board-summary-panel" role="tabpanel" className="card mt-2 px-4 py-1" style={{ borderColor: tone.border, background: tone.bg }} aria-label={chips.find((c) => c.key === shown)?.label}>
           <p className="pt-2.5 text-[11.5px] cjk" style={{ color: "var(--muted)" }}>{HINT[shown]}</p>
-          {shown === "deadlines" && <DeadlineList items={deadlines} />}
+          {shown === "overdue" && <DeadlineList items={overdue} />}
+          {shown === "upcoming" && <DeadlineList items={upcoming} />}
           {shown === "done" && done && <DoneCountsBody data={done} myEmail={myEmail} />}
         </section>
       )}
