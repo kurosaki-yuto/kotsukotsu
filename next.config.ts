@@ -18,7 +18,7 @@ const CSP = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob:",
-  // 開発中は手元の MCP (localhost:8788 など) も叩けるようにする
+  // 開発中は手元の MCP (localhost:8788 など) も叩けるようにする。
   "connect-src 'self' https: wss:" + (DEV ? " ws: http://localhost:* http://127.0.0.1:*" : ""),
   // 使い方動画 (設定 > APIキー) は Loom、トップの紹介動画は YouTube (nocookie) の埋め込み
   "frame-src 'self' https://www.loom.com https://www.youtube-nocookie.com",

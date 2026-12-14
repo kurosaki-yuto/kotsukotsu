@@ -263,16 +263,19 @@ export async function ensureDeliveryTable(env: Env): Promise<void> {
        PRIMARY KEY (ws_id, actor_key)
      )`,
   ).run();
+  // どの AI アプリから繋いだか (initialize の clientInfo.name)。設定画面の「連携完了しました（Cursor）」に使う
+  // (2026-12-11)。列を足すだけ。既にあれば duplicate column で落ちるので握る
+  await env.DB.prepare("ALTER TABLE mcp_instruction_delivery ADD COLUMN client TEXT").run().catch(() => undefined);
   deliveryTableReady = true;
 }
 
-export async function markInstructionsDelivered(env: Env, auth: McpAuth, version: string): Promise<void> {
+export async function markInstructionsDelivered(env: Env, auth: McpAuth, version: string, client?: string): Promise<void> {
   await ensureDeliveryTable(env);
   await env.DB.prepare(
-    `INSERT INTO mcp_instruction_delivery (ws_id, actor_key, version, delivered_at)
-     VALUES (?1, ?2, ?3, ?4)
-     ON CONFLICT (ws_id, actor_key) DO UPDATE SET version = ?3, delivered_at = ?4`,
-  ).bind(auth.wsId, instructionsActorKey(auth), version, new Date().toISOString()).run();
+    `INSERT INTO mcp_instruction_delivery (ws_id, actor_key, version, delivered_at, client)
+     VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT (ws_id, actor_key) DO UPDATE SET version = ?3, delivered_at = ?4, client = COALESCE(?5, client)`,
+  ).bind(auth.wsId, instructionsActorKey(auth), version, new Date().toISOString(), client ? client.slice(0, 80) : null).run();
 }
 
 /** True when this caller has not yet seen the current text. */

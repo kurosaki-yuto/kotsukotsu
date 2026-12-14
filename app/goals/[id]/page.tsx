@@ -6,9 +6,8 @@ import { getGoal, updateGoal, archiveGoal, createResource, getMe, listMembers, c
 import type { Goal, Resource, Member, ChatMessage } from "../../lib/db";
 import type { Me, GoalMember } from "../../lib/addness";
 import AgentLaunch from "../../components/AgentLaunch";
-
-// コツコツトーク(ロープレ練習)の置き場所。NEXT_PUBLIC_KOTSUKOTSU_TALK_URL で変える (既定は kotukotu.app/talk。手元で試すなら http://localhost:4317)
-const TALK_URL = process.env.NEXT_PUBLIC_KOTSUKOTSU_TALK_URL || "/talk";
+import { TALK_URL } from "../../lib/talkUrl";
+import { talkEntry } from "../../lib/talkEntry";
 import AutoGrowTextarea from "../../components/AutoGrowTextarea";
 import { I } from "../../components/goal/Icon";
 import { SubTree } from "../../components/goal/SubTree";
@@ -410,6 +409,8 @@ export default function GoalDetail() {
         {/* ===== 大ゴール (editable) ===== */}
         {(() => {
           const selfDone = goal.status === "done";
+          const entry = goal.id === id ? talkEntry(goal) : null;
+          const hasPartner = /^コツコツトーク[:：]/.test(goal.completion_criteria || "");
           return (
         <div className="rounded-2xl border px-5 py-4 mb-4" style={{ borderColor: "var(--border)", background: "#fafafa", borderLeft: `4px solid ${selfDone ? "var(--done)" : "var(--accent)"}` }}>
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-1">
@@ -422,20 +423,6 @@ export default function GoalDetail() {
             <div className="flex items-center gap-2 shrink-0">
             {/* Claude / Codex をこのゴールの指示文入りで開く */}
             <AgentLaunch goalId={id} goalName={goal.name} />
-            {/* コツコツトーク(ロープレ練習)の型から作ったタスク: 完了の基準が「コツコツトーク: 〇〇 を N回…」 */}
-            {!selfDone && /^コツコツトーク[:：]/.test(goal.completion_criteria || "") && (
-              <a
-                href={`${TALK_URL}/?task=${encodeURIComponent(id)}`}
-                target="_blank"
-                rel="noopener"
-                className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-bold border hover:bg-[var(--hover)] transition-colors"
-                style={{ borderColor: "var(--accent)", color: "var(--accent)" }}
-                title="コツコツトークでロープレを始める。結果はこのタスクに戻る"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z" /></svg>
-                ロープレで練習する
-              </a>
-            )}
             {selfDone ? (
               <div className="flex items-center gap-2 shrink-0">
                 <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-bold text-white" style={{ background: "var(--done)" }}>
@@ -477,6 +464,24 @@ export default function GoalDetail() {
               className={`w-full resize-none bg-transparent font-bold leading-snug focus:outline-none placeholder:text-[var(--muted-soft)] placeholder:font-normal ${selfDone ? "text-[var(--muted)]" : ""}`}
             />
           </div>
+          {TALK_URL && entry && (
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <a
+                href={`${TALK_URL}/?task=${encodeURIComponent(id)}`}
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-bold border hover:bg-[var(--hover)] transition-colors"
+                style={{ borderColor: "var(--accent)", color: "var(--accent)" }}
+                title={hasPartner ? "コツコツトークで練習を始める" : "コツコツトークでAIが商談相手を作る"}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z" /></svg>
+                {hasPartner ? "この課題を練習する" : "AIで商談相手を作る"}
+              </a>
+              {!hasPartner && (
+                <span className="text-[13px] leading-normal text-[var(--muted)] [line-break:strict]">
+                  タスクの内容から架空の相手を作ります。プロフィールを確認してから練習できます。
+                </span>
+              )}
+            </div>
+          )}
           {isInProgress(goal) && !children.some((c) => c.status === "active") && (
             <div className="flex items-center gap-2 mt-1.5 min-w-0">
               <InProgressBadge t={goal} detail parent={children.some((c) => c.status === "active")} />

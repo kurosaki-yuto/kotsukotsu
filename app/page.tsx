@@ -22,8 +22,7 @@ import type { Goal } from "./lib/db";
 import { useAutoRefresh } from "./lib/useAutoRefresh";
 import { useRowFx } from "./lib/useRowFx";
 import BoardSummary from "./components/BoardSummary";
-import ClaudeConnect from "./settings/ClaudeConnect";
-import { MCP_SHARED, sharedLoginAvailable } from "./settings/ApiKeyTab";
+import WelcomeSetup from "./components/WelcomeSetup";
 import { ItemRow } from "./components/tasks/ItemRow";
 import { daysUntil, useIndent, countChildren, buildItemTree, pruneToAssigned, type DropPos, type DropHint } from "./components/tasks/tree";
 
@@ -34,9 +33,16 @@ export default function TasksPage() {
   const router = useRouter();
   const indent = useIndent();
   const [admin, setAdmin] = useState<boolean | null>(null);
-  // ゴールがまだ無い (登録直後の) 人に「Claude で繋ぐ」を出す。共通URLのログインが使える kotukotu.app だけ
-  const [sharedLogin, setSharedLogin] = useState(false);
-  useEffect(() => setSharedLogin(sharedLoginAvailable()), []);
+  // 新規登録の直後 (/?welcome=1。login/page.tsx が付ける) に「はじめの設定（おすすめ）」を出す。
+  // ゴールがまだ無い管理者には、空の画面の中に同じものを出す
+  const [welcome, setWelcome] = useState(false);
+  useEffect(() => setWelcome(new URLSearchParams(window.location.search).get("welcome") === "1"), []);
+  const closeWelcome = () => {
+    setWelcome(false);
+    const u = new URL(window.location.href);
+    u.searchParams.delete("welcome");
+    window.history.replaceState(null, "", u.pathname + u.search + u.hash);
+  };
   const [myEmail, setMyEmail] = useState<string | null>(null);
   const [scoped, setScoped] = useState(false); // task-scoped member: sees their subtree
   const [items, setItems] = useState<Goal[]>([]);
@@ -397,6 +403,13 @@ export default function TasksPage() {
 
         <BoardSummary myEmail={myEmail} deadlines={upcomingDeadlines} />
 
+        {/* 登録直後。ゴールが無い管理者は下の空の画面に同じものが出るので、ここでは出さない */}
+        {welcome && admin !== null && !loading && !(admin && tree.length === 0 && doneItems.length === 0) && (
+          <div className="mb-6">
+            <WelcomeSetup onClose={closeWelcome} />
+          </div>
+        )}
+
         <div className="min-w-0">
         {admin === null || loading ? (
           <div className="py-8 text-[14px] text-[var(--muted)]">読み込み中…</div>
@@ -413,15 +426,9 @@ export default function TasksPage() {
                 <button onClick={handleCreate} className="btn-dark" disabled={creating}>
                   + ゴールを作成
                 </button>
-                {sharedLogin && (
-                  <div className="card mt-6 w-full max-w-md p-5 text-left">
-                    <div className="mb-1 text-[14px] font-bold">AI と繋ぐと、ゴールとタスクを AI が読み書きできます</div>
-                    <div className="mb-4 text-[12px] leading-relaxed" style={{ color: "var(--muted)" }}>
-                      Claude の無料プランでも使えます。ほかの AI の繋ぎ方は 設定 → AIと繋ぐ にあります。
-                    </div>
-                    <ClaudeConnect url={MCP_SHARED} />
-                  </div>
-                )}
+                <div className="mt-6 w-full max-w-xl">
+                  <WelcomeSetup />
+                </div>
               </>
             ) : (
               <p className="text-[15px] text-[var(--muted-soft)] cjk max-w-sm">

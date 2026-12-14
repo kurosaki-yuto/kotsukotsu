@@ -67,9 +67,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const officialPage = useSelectedLayoutSegments()[0] === "(official)";
   // ログインしていない人が開くページ。ここでログイン画面へ回すと、パスワード再設定の
   // メールのリンク (/reset/...) を開いた人がログイン画面に着いて先へ進めなくなる。
-  // /column はコラムの公開ページ (ログインせずに読める。検索から来た人向け)。
+  // /column はコラムの公開ページ (ログインせずに読める。検索から来た人向け)。/features は機能ごとの使い方 (2026-12-06)。
   // /company 配下 (会社のサイト) と /terms /privacy は規約・会社情報 (当社ホスト版だけ。app/(official)/)。
   const isAuthPage = pathname.startsWith("/login") || pathname.startsWith("/reset/") || pathname === "/column" || pathname.startsWith("/column/")
+    || pathname === "/features" || pathname.startsWith("/features/")
     || pathname === "/company" || pathname.startsWith("/company/") || pathname === "/terms" || pathname === "/privacy"
     // app/(official)/ のページはアドレスではなくページの置き場所で見分ける。会社サイトは hp.kotukotu.app/message のように
     // /company の付かないアドレスで開かれる (pages-proxy が読み替える) ので、pathname だけだとアプリ扱いになり読み込み画面で止まる

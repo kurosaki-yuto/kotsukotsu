@@ -164,7 +164,8 @@ export default function LoginPage() {
 
       if (res.ok) {
         if (goNext()) return;
-        router.replace("/");
+        // 新規登録の直後は、トップに「はじめの設定（おすすめ）」を出す (app/components/WelcomeSetup.tsx)
+        router.replace(mode === "register" ? "/?welcome=1" : "/");
         return;
       }
       const data = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -242,7 +243,7 @@ export default function LoginPage() {
             こつこつ
           </h1>
           <p className="mt-1 text-[13px]" style={{ color: "var(--muted)" }}>
-            コツれば終わる
+            人とAIで進めるタスク管理サービス
           </p>
         </div>
 
@@ -499,6 +500,17 @@ export default function LoginPage() {
         </p>
           </>
         )}
+        <OfficialOnly>
+          <nav
+            aria-label="サービスと会社の情報"
+            className="mt-3 -mb-3 flex flex-wrap justify-center gap-x-4 text-[12px] leading-[1.5] text-muted"
+          >
+            {/* 未ログイン時の / は pages-proxy が静的な紹介ページを返すため、通常のページ遷移で開く。 */}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+            <a href="/" className="inline-flex min-h-[44px] items-center underline underline-offset-2">サービス紹介</a>
+            <a href="https://kotukotu-ai.com/" className="inline-flex min-h-[44px] items-center underline underline-offset-2">株式会社こつこつ 公式サイト</a>
+          </nav>
+        </OfficialOnly>
       </div>
 
       <style jsx global>{`

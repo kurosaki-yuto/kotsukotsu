@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { MCP_HOST, NODE_RUNTIME } from "../lib/hosts";
 import IntegrationGuide, { OpenButton, claudeCodeUrl, codexUrl } from "./IntegrationGuide";
 import { claudeCodeSetupPrompt, codexSetupPrompt } from "../lib/integrations";
-import ClaudeConnect from "./ClaudeConnect";
+import AiConnect from "./AiConnect";
 
 
 /* =========================================================
@@ -122,7 +122,7 @@ export function ApiKeyTab({ token, onRegen }: { token: string | null; onRegen: (
     <section className="card p-4 md:p-6">
       <h2 className="mb-1.5 text-base font-bold">AIと繋ぐ（MCP）</h2>
       <p className="mb-6 text-[13px] leading-relaxed" style={{ color: "var(--muted)" }}>
-        Claudeを繋ぐと、AIがあなたのゴールやタスクを直接読み書きできるようになります。
+        AIを繋ぐと、AIがあなたのゴールやタスクを直接読み書きできるようになります。
         繋がるのはログインしたあなた本人として、あなたが見られる範囲だけです。
       </p>
 
@@ -131,14 +131,15 @@ export function ApiKeyTab({ token, onRegen }: { token: string | null; onRegen: (
         className="mb-6 rounded-[12px] border p-5"
         style={{ borderColor: "var(--accent)", background: "var(--accent-soft)" }}
       >
-        {sharedLogin && (
+        {headlineUrl && (
           <div className="mb-5">
-            <div className="mb-3 text-[14px] font-bold" style={{ color: "var(--foreground)" }}>
-              Claude と繋ぐ（4手）
-            </div>
-            <ClaudeConnect url={MCP_SHARED} />
+            <AiConnect url={headlineUrl} official={sharedLogin} keyBase={mcpEndpoint()} />
           </div>
         )}
+        {/* ボタンで繋げなかったとき・ほかのツールに手で貼るときだけ開く (2026-12-11 ボタン1つに寄せた) */}
+        <details>
+        <summary className="cursor-pointer text-[12.5px]" style={{ color: "var(--muted)" }}>接続用URLを手でコピーするとき</summary>
+        <div className="mt-3" />
         <div className="mb-1.5 text-[14px] font-bold" style={{ color: "var(--foreground)" }}>
           {sharedLogin ? "接続用URL（全員共通・手で貼るとき）" : "接続用URL（あなた専用）"}
         </div>
@@ -192,8 +193,14 @@ export function ApiKeyTab({ token, onRegen }: { token: string | null; onRegen: (
         <div className="mt-3.5 text-[12px] leading-relaxed" style={{ color: "var(--muted)" }}>
           繋いだのにツールが見つからないときは、名前を <strong>kotsukotsu</strong>（半角英数）にして追加し直してください。
         </div>
+        </details>
       </div>
 
+      {/* ここから下 (使い方動画・ほかのツール・キーの再生成・できること) は、ボタンで繋げなかった人と
+          ほかのツールに手で繋ぐ人向け。最初はボタンだけを見せたいので畳む (2026-12-11) */}
+      <details>
+      <summary className="cursor-pointer text-[13px]" style={{ color: "var(--muted)" }}>うまくいかないとき・ほかのツールに手で繋ぐとき（使い方動画・キー入りURL）</summary>
+      <div className="mt-4">
       {/* ---------- explainer video (ボタンで繋げなかった人向けに、接続の欄の下に置く) ---------- */}
       <div className="mb-6 rounded-[12px] border p-5" style={{ borderColor: "var(--border)" }}>
         <div className="mb-3 text-[14px] font-bold" style={{ color: "var(--foreground)" }}>
@@ -289,6 +296,8 @@ export function ApiKeyTab({ token, onRegen }: { token: string | null; onRegen: (
           ))}
         </ul>
       </div>
+      </div>
+      </details>
     </section>
   );
 }

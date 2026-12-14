@@ -317,6 +317,11 @@ export async function regenMyApiKey(): Promise<string> {
   const { token } = (await api("/api/me/mcp-token", { method: "POST" })) as { token: string };
   return token;
 }
+// 自分の AI がこつこつに繋がったか (MCP の initialize の記録)。はじめの設定の「繋がりました」に使う
+export type McpStatus = { connected: boolean; at: string | null; client: string | null };
+export async function getMyMcpStatus(): Promise<McpStatus> {
+  return (await api("/api/me/mcp-status")) as McpStatus;
+}
 
 // ---------- invites ----------
 export type Invite = { token: string; email: string | null; role: string; created_at: string; expires_at: string | null };

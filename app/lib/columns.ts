@@ -117,13 +117,13 @@ export const COLUMNS: Column[] = [
 
 ![こつこつの 設定 → AIと繋ぐ の接続用URL (kotukotu.app の場合)](/guide/kotsukotsu-connect-url.png)
 
-Claude の カスタマイズ → コネクタ を開き、右上の「追加」から「カスタムコネクタを追加」を選びます。
+Claude の カスタマイズ → コネクタ を開き、右上の「+ 追加」から「カスタムコネクタを追加」を選びます。Team・Enterprise プランでは、先に組織のオーナーが 組織の設定 → コネクタ で追加し、メンバーは一覧に出たこつこつの「接続」を押します。
 
 ![右上の「追加」→「カスタムコネクタを追加」](/guide/claude-add-menu.png)
 
-名前に「こつこつ」、URL 欄にコピーした接続用URLを貼って「続ける」。こつこつのログイン画面が出たらログインして終わりです。
+URL 欄にコピーした接続用URLを貼って「続ける」。Claude が入れた名前を確かめて（分かりやすく「こつこつ」にしておきます）、サインインの方法は Claude が選んだもののまま「追加」を押します。こつこつのログイン画面が出たらログインして終わりです。
 
-![名前と接続用URLを入れて「続ける」](/guide/claude-custom-connector.png)
+![カスタムコネクタを追加する画面](/guide/claude-custom-connector.png)
 
 ### Gmail・カレンダー・ドライブを Claude に追加する
 

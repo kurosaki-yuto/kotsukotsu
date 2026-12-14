@@ -230,11 +230,10 @@ export function CommentsPanel({ goalId, goalName, workspaceId, comments, setComm
                 href={recUrl}
                 target="_blank"
                 rel="noopener"
-                className="h-9 shrink-0 rounded-full px-3 flex items-center gap-1.5 text-[12px] font-bold text-white"
-                style={{ background: "#ef4444" }}
+                className="h-9 shrink-0 rounded-full px-3 flex items-center gap-1.5 text-[12px] font-medium border border-[var(--border)] bg-[var(--card,#fff)] hover:bg-[var(--hover)] transition-colors"
                 title="こつこつレコで画面を録って、このタスクのコメントとリソースに付ける"
               >
-                <span className="w-2 h-2 rounded-full bg-white" />
+                <span className="w-2 h-2 rounded-full" style={{ background: "#ff3b30" }} />
                 画面を録る
               </a>
             )}

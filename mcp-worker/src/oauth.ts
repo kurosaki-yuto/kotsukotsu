@@ -34,15 +34,8 @@ const authorizeOrigin = (origin: string) => (new URL(origin).hostname.endsWith("
 const MCP_ORIGIN = "https://mcp.kotukotu.app";
 const issuerOrigin = (origin: string) => (new URL(origin).hostname.endsWith("kotukotu.app") ? MCP_ORIGIN : origin);
 
-/** 認可コードを返してよい redirect_uri。claude.ai / claude.com・chatgpt.com のコールバックと、
- *  Claude Desktop のアプリ内スキーム、Claude Code が使うループバック (ポートは毎回変わる) だけ。 */
-function redirectAllowed(uri: string): boolean {
-  let u: URL;
-  try {
-    u = new URL(uri);
-  } catch {
-    return false;
-  }
+/** 見慣れた AI アプリの戻り先。同意画面で「初めて見るアプリ」の注意を出さない。 */
+function knownRedirect(u: URL): boolean {
   // パスまでは絞らない。claude.ai のコールバックのパスは固定ではなかった
   // (2026-09-24 /api/mcp/auth_callback 決め打ちで弾いてしまった)。
   const claudeHost = (h: string) => h === "claude.ai" || h === "claude.com" || h.endsWith(".claude.ai") || h.endsWith(".claude.com");
@@ -50,9 +43,56 @@ function redirectAllowed(uri: string): boolean {
   // ChatGPT のプラグイン (2026-11-24)。戻り先は chatgpt.com/connector_platform_oauth_redirect か
   // chatgpt.com/connector/oauth/<id> (developers.openai.com/plugins/build/auth)
   if (u.protocol === "https:" && (u.hostname === "chatgpt.com" || u.hostname === "chat.openai.com")) return true;
-  // Claude Desktop のアプリ内コールバック
-  if (u.protocol === "claude:") return true;
-  return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]");
+  if (u.protocol === "https:" && KNOWN_APP_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith("." + h))) return true;
+  // Claude Desktop のアプリ内コールバックと、ほかの AI アプリのアプリ内スキーム
+  if (u.protocol === "claude:" || KNOWN_APP_SCHEMES.includes(u.protocol)) return true;
+  return isLoopback(u);
+}
+
+// Claude Code・Codex・Cursor (Grok Build) などが使うループバック (ポートは毎回変わる)
+const isLoopback = (u: URL) => u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]");
+
+// 2026-12-11 に公式で確かめた、Claude・ChatGPT 以外の AI アプリの戻り先 (同意画面で注意を出さないだけ。許可は下の redirectAllowed)
+// Grok Build (旧 Cursor) は Web・クラウドが https://www.cursor.com/agents/mcp/oauth/callback、デスクトップが
+// http://localhost:8787/callback で、動的登録で2本を同時に出す (docs.grok.com/build/agents-window/mcp)。
+// 前者を弾いていたので、2本まとめて登録が失敗していた。
+// Dots (OpenAI) は ChatGPT のプラグインとして繋ぐので、戻り先は上の chatgpt.com。
+const KNOWN_APP_HOSTS: string[] = ["cursor.com", "grok.com"];
+// Grok Bot (Anysphere) はアプリ内スキーム grokbot://mcp/oauth/callback と https://www.cursor.com/bot/mcp/oauth/callback で戻る (アプリの中身で確認)
+const KNOWN_APP_SCHEMES: string[] = ["grokbot:"];
+
+// 戻り先にしてはいけないスキーム (ページの中で動いてしまう・ファイルを開く・別の用途)
+const BLOCKED_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:", "about:", "filesystem:", "ftp:", "ws:", "wss:", "mailto:", "tel:", "sms:", "intent:"]);
+
+/** 認可コードを返してよい redirect_uri。
+ *  2026-12-11 まで claude.ai・chatgpt.com・claude:・ループバックだけを許していて、Muse・Dots・Grok Build など
+ *  自社ドメインの https や独自スキームで戻る AI アプリは /register で弾かれ「繋がらない」になっていた。
+ *  MCP の仕様 (動的クライアント登録) どおり、https と独自スキームは受け、本人が同意画面で戻り先を見て
+ *  「接続する」を押した時だけコードを出す形で守る (見慣れない戻り先には同意画面で注意を出す)。
+ *  http はループバックだけ (平文で認可コードが流れる先にしない)。 */
+function redirectAllowed(uri: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (knownRedirect(u)) return true;
+  if (u.username || u.password) return false;
+  if (u.protocol === "https:") return !!u.hostname;
+  if (u.protocol === "http:" || BLOCKED_SCHEMES.has(u.protocol)) return false;
+  return /^[a-z][a-z0-9+.-]*:$/.test(u.protocol);
+}
+
+/** 同意画面に出す戻り先の名前。独自スキームは host が空のことがあるので、スキーム名で出す。 */
+function redirectLabel(uri: string): string {
+  try {
+    const u = new URL(uri);
+    if (u.protocol === "http:" || u.protocol === "https:") return isLoopback(u) ? "このパソコン" : u.host;
+    return u.protocol.replace(/:$/, "") + "://";
+  } catch {
+    return uri;
+  }
 }
 
 // ---- 自己完結トークン (AES-GCM) -------------------------------------------
@@ -95,11 +135,12 @@ async function s256(verifier: string): Promise<string> {
   return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
 
-/** client_id に封じた登録済み redirect_uris。封じていない (古い/外部の) client_id なら null。 */
-async function registeredUris(secret: string, clientId: string): Promise<string[] | null> {
+/** client_id に封じた登録内容 (戻り先と、登録時に名乗ったアプリ名)。封じていない (古い/外部の) client_id なら null。 */
+async function registeredClient(secret: string, clientId: string): Promise<{ uris: string[]; name: string } | null> {
   if (!clientId.startsWith("kk_")) return null;
-  const p = await unseal<{ u?: unknown }>(secret, clientId.slice(3));
-  return p && Array.isArray(p.u) ? p.u.filter((x): x is string => typeof x === "string") : null;
+  const p = await unseal<{ u?: unknown; n?: unknown }>(secret, clientId.slice(3));
+  if (!p || !Array.isArray(p.u)) return null;
+  return { uris: p.u.filter((x): x is string => typeof x === "string"), name: typeof p.n === "string" ? p.n : "" };
 }
 
 // ---- responses -------------------------------------------------------------
@@ -179,15 +220,22 @@ function formActionTarget(redirectUri: string): string {
 
 /** 接続の同意画面。cookie だけで承認しない (リンクを踏ませるだけで本人のキーを持ち出せてしまう)。
  *  ボタンを押した POST と、封じた印 (csrf) が揃ったときだけコードを出す。 */
-function consentPage(o: { redirectHost: string; redirectUri: string; params: Record<string, string>; csrf: string }): Response {
+function consentPage(o: { redirectHost: string; clientName: string; known: boolean; redirectUri: string; params: Record<string, string>; csrf: string }): Response {
+  // アプリ名は相手の自己申告なので、戻り先 (実際にコードが渡る先) と必ず並べて出す
+  const who = o.clientName
+    ? `「${esc(o.clientName)}」(戻り先 <span class="host">${esc(o.redirectHost)}</span>)`
+    : `<span class="host">${esc(o.redirectHost)}</span>`;
+  const warn = o.known
+    ? ""
+    : `<p class="warn">初めて見る戻り先です。いま自分で こつこつ を繋ごうとしている AI アプリ (Grok Build・ChatGPT・Muse など) の画面から来たときだけ「接続する」を押してください。</p>`;
   const hidden = Object.entries(o.params)
     .filter(([k]) => ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "resource", "scope"].includes(k))
     .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`)
     .join("");
   const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>こつこつ に接続</title>
-<style>body{font-family:-apple-system,BlinkMacSystemFont,"Noto Sans JP",sans-serif;background:#f3f4f6;margin:0;padding:24px;color:#0b0b0d}.card{max-width:440px;margin:40px auto;background:#fff;border:1px solid #ececec;border-radius:14px;padding:28px}h1{font-size:18px;margin:0 0 10px}p{font-size:14px;line-height:1.7;color:#2a2a30}.host{font-family:ui-monospace,monospace;background:#f5f5f6;border-radius:6px;padding:2px 6px}.row{display:flex;gap:10px;margin-top:20px}button{flex:1;padding:12px;border-radius:10px;border:1px solid #e0e0e0;background:#fff;font-size:14px;font-weight:700;cursor:pointer}button.ok{background:#1d3b9e;color:#fff;border-color:#1d3b9e}</style></head>
+<style>body{font-family:-apple-system,BlinkMacSystemFont,"Noto Sans JP",sans-serif;background:#f3f4f6;margin:0;padding:24px;color:#0b0b0d}.card{max-width:440px;margin:40px auto;background:#fff;border:1px solid #ececec;border-radius:14px;padding:28px}h1{font-size:18px;margin:0 0 10px}p{font-size:14px;line-height:1.7;color:#2a2a30}.host{font-family:ui-monospace,monospace;background:#f5f5f6;border-radius:6px;padding:2px 6px}.row{display:flex;gap:10px;margin-top:20px}button{flex:1;padding:12px;border-radius:10px;border:1px solid #e0e0e0;background:#fff;font-size:14px;font-weight:700;cursor:pointer}button.ok{background:#1d3b9e;color:#fff;border-color:#1d3b9e}.warn{background:#fff7e6;border:1px solid #f5d48a;border-radius:8px;padding:10px 12px;font-size:13px}</style></head>
 <body><div class="card"><h1>こつこつ に接続しますか</h1>
-<p><span class="host">${esc(o.redirectHost)}</span> のアプリが、あなたの権限で こつこつ のゴール・タスク・コメントを読み書きしようとしています。</p>
+<p>${who} のアプリが、あなたの権限で こつこつ のゴール・タスク・コメントを読み書きしようとしています。</p>${warn}
 <p>自分で接続を始めた覚えが無いときは「やめる」を押してください。</p>
 <form method="post">${hidden}<input type="hidden" name="csrf" value="${esc(o.csrf)}">
 <div class="row"><button type="submit" name="consent" value="deny">やめる</button><button type="submit" name="consent" value="allow" class="ok">接続する</button></div></form>
@@ -249,17 +297,19 @@ export async function handleOAuth(
     if (req.method !== "POST") return oauthError("invalid_request", "POST required", 405);
     const body = (await req.json().catch(() => null)) as { redirect_uris?: unknown; client_name?: unknown } | null;
     const uris = Array.isArray(body?.redirect_uris) ? (body!.redirect_uris as unknown[]).filter((u): u is string => typeof u === "string") : [];
-    if (!uris.length || !uris.every(redirectAllowed)) {
-      console.log(`oauth register rejected redirect_uris=${JSON.stringify(uris)}`);
-      return oauthError("invalid_redirect_uri", "redirect_uris must be claude.ai / claude.com / chatgpt.com callbacks or loopback addresses");
+    if (!uris.length || uris.length > 10 || !uris.every(redirectAllowed)) {
+      console.log(`oauth register rejected redirect_uris=${JSON.stringify(uris).slice(0, 500)}`);
+      return oauthError("invalid_redirect_uri", "redirect_uris must be https, an app scheme, or loopback addresses");
     }
+    const clientName = typeof body?.client_name === "string" ? body.client_name.trim().slice(0, 60) : "";
+    console.log(`oauth register client_name=${JSON.stringify(clientName)} redirect_uris=${JSON.stringify(uris).slice(0, 500)}`);
     return json(
       {
-        // 状態を持たないので、登録された redirect_uris を client_id に封じておく。
+        // 状態を持たないので、登録された redirect_uris (とアプリ名) を client_id に封じておく。
         // claude.ai は /authorize で redirect_uri を省くことがあり、その時はここから引く。
-        client_id: "kk_" + (await seal(secret, { u: uris })),
+        client_id: "kk_" + (await seal(secret, clientName ? { u: uris, n: clientName } : { u: uris })),
         client_id_issued_at: Math.floor(Date.now() / 1000),
-        client_name: typeof body?.client_name === "string" ? body.client_name : "Claude",
+        client_name: clientName || "Claude",
         redirect_uris: uris,
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
@@ -272,7 +322,8 @@ export async function handleOAuth(
   if (p === "/authorize") {
     const params: Record<string, string> =
       req.method === "POST" ? await readForm(req) : Object.fromEntries(url.searchParams.entries());
-    const registered = await registeredUris(secret, params.client_id ?? "");
+    const client = await registeredClient(secret, params.client_id ?? "");
+    const registered = client?.uris ?? null;
     // 省略時は登録済みの1本を使う。指定があれば登録済みのどれかと一致すること (未登録の client は許可リストだけで見る)。
     const redirectUri = params.redirect_uri || (registered?.length === 1 ? registered[0] : "");
     if (registered && params.redirect_uri && !registered.includes(params.redirect_uri)) {
@@ -329,7 +380,9 @@ export async function handleOAuth(
     const kh = await keyHash(key);
     if (req.method === "GET") {
       const csrf = await seal(secret, { t: "consent", kh, c: params.code_challenge, r: redirectUri, exp: Math.floor(Date.now() / 1000) + CONSENT_TTL_SEC } satisfies ConsentPayload);
-      return consentPage({ redirectHost: new URL(redirectUri).host || redirectUri, redirectUri, params, csrf });
+      let known = false;
+      try { known = knownRedirect(new URL(redirectUri)); } catch { /* redirectAllowed 済み */ }
+      return consentPage({ redirectHost: redirectLabel(redirectUri), clientName: client?.name ?? "", known, redirectUri, params, csrf });
     }
     if (params.consent !== "allow") return back({ error: "access_denied", error_description: "接続を取りやめました" });
     const consent = await unseal<ConsentPayload>(secret, params.csrf ?? "");

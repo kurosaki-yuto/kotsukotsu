@@ -94,7 +94,9 @@ async function handleRpc(message: any, env: Env, auth: McpAuth): Promise<unknown
       // 全接続に「運用ルールが更新されました」が出るのを避けるため。
       const withCrm = instructions + (await crmInstructions(env, auth));
       // The client is receiving them right here, so this connection is current.
-      await markInstructionsDelivered(env, auth, instructionsVersion(instructions)).catch((err) => {
+      const clientName = typeof params?.clientInfo?.name === "string" ? params.clientInfo.name : undefined;
+      if (clientName) console.log(`initialize client=${JSON.stringify(clientName)} version=${JSON.stringify(params?.clientInfo?.version ?? "")}`);
+      await markInstructionsDelivered(env, auth, instructionsVersion(instructions), clientName).catch((err) => {
         console.log(`instruction delivery bookkeeping failed: ${(err as { message?: string })?.message ?? err}`);
       });
       return rpcResult(id, {
