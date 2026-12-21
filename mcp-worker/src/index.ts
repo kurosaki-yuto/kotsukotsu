@@ -38,6 +38,8 @@ import { McpAuth, PushPayload, RPC, SUBTREE_CTE, ToolDef, authForWorkspace, cors
 import { PROTOCOL_VERSION, SERVER_INFO, buildInstructions, instructionsAreStale, instructionsVersion, markInstructionsDelivered } from "./instructions";
 // 顧客台帳 (kotsukotsu-crm) のツールを同じ接続に並べて取り次ぐ。MCP の接続先を1本にするため。
 import { callCrmTool, crmInstructions, crmToolsList, isCrmTool } from "./crm";
+// こつこつノート (kotsukotsu-note) の会議の記録のツールも同じ接続に並べて取り次ぐ (2026-12-21)。
+import { callNoteTool, isNoteTool, noteInstructions, noteToolsList } from "./note";
 // 全ツールの title と「読むだけ / 書き換える / 消す」の印。コネクタ一覧・アプリ審査で要る。
 import { annotationsFor } from "./annotations";
 
@@ -92,7 +94,7 @@ async function handleRpc(message: any, env: Env, auth: McpAuth): Promise<unknown
       const instructions = buildInstructions(auth);
       // 顧客台帳の使い方は版の管理 (instructionsVersion) に入れない。顧客台帳側で直すたびに
       // 全接続に「運用ルールが更新されました」が出るのを避けるため。
-      const withCrm = instructions + (await crmInstructions(env, auth));
+      const withCrm = instructions + (await crmInstructions(env, auth)) + (await noteInstructions(env, auth));
       // The client is receiving them right here, so this connection is current.
       const clientName = typeof params?.clientInfo?.name === "string" ? params.clientInfo.name : undefined;
       if (clientName) console.log(`initialize client=${JSON.stringify(clientName)} version=${JSON.stringify(params?.clientInfo?.version ?? "")}`);
@@ -115,14 +117,30 @@ async function handleRpc(message: any, env: Env, auth: McpAuth): Promise<unknown
     case "ping":
       return rpcResult(id, {});
 
-    case "tools/list":
-      return rpcResult(id, { tools: [...TOOLS_LIST, ...(await crmToolsList(env, OWN_TOOLS, auth))] });
+    case "tools/list": {
+      const crmList = await crmToolsList(env, OWN_TOOLS, auth);
+      // ノートの名前がこつこつ・顧客台帳とぶつかったら、先に並ぶ方を優先する
+      const taken = new Set([...OWN_TOOLS, ...crmList.map((t) => t.name)]);
+      return rpcResult(id, { tools: [...TOOLS_LIST, ...crmList, ...(await noteToolsList(env, taken, auth))] });
+    }
 
     case "tools/call": {
       const name = params?.name as string;
       const def = tools[name];
       if (!def) {
-        if (!(await isCrmTool(env, name))) return rpcError(id, RPC.METHOD_NOT_FOUND, `unknown tool: ${name}`);
+        if (!(await isCrmTool(env, name))) {
+          if (!(await isNoteTool(env, name))) return rpcError(id, RPC.METHOD_NOT_FOUND, `unknown tool: ${name}`);
+          // こつこつノートのツール。顧客台帳と同じく、どのワークスペースの本人として動くかはこちらで決めて渡す。
+          try {
+            const callAuth = await authForWorkspace(env, auth, params?.arguments?.workspace);
+            return rpcResult(id, await callNoteTool(env, callAuth, name, params?.arguments ?? {}));
+          } catch (err: unknown) {
+            return rpcResult(id, {
+              content: [{ type: "text", text: `Error: ${String((err as { message?: string })?.message ?? err)}` }],
+              isError: true,
+            });
+          }
+        }
         // 顧客台帳のツール。どのワークスペースの本人として動くかはこちらで決めて渡す。
         try {
           const callAuth = await authForWorkspace(env, auth, params?.arguments?.workspace);

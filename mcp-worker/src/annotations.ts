@@ -2,7 +2,7 @@
 // 全ツールに title と「読むだけ / 書き換える / 消す」の印が要る。
 // readOnlyHint: データを変えない。destructiveHint: 既にあるものを消す・上書きする (足すだけなら false)。
 // openWorldHint: こつこつの外 (メンバーの端末への通知・GitHub など) に届く。
-// 顧客台帳 (kotsukotsu-crm) のツールも同じ接続に並ぶので、ここで一緒に持つ。
+// 顧客台帳 (kotsukotsu-crm)・こつこつノート (kotsukotsu-note) のツールも同じ接続に並ぶので、ここで一緒に持つ。
 
 export interface ToolAnnotations {
   title: string;
@@ -109,6 +109,11 @@ const TABLE: Record<string, [string, Kind, boolean?]> = {
   delete_appointment: ["商談を消す", "delete"],
   delete_funnel: ["動線を消す", "delete"],
   delete_inquiry: ["問い合わせを消す", "delete"],
+
+  // こつこつノート (会議の記録): 読むだけ
+  list_meetings: ["会議の記録の一覧を見る", "read"],
+  search_meetings: ["会議の発言を探す", "read"],
+  get_meeting: ["会議の記録を開く", "read"],
 };
 
 /** 表に無いツールは名前から決める (顧客台帳に新しいツールが足されたとき用)。決めかねる分は「書き換える」に倒す。 */

@@ -24,6 +24,10 @@ export interface Env {
   CRM?: Fetcher;
   /** 顧客台帳への取り次ぎを照合する値。顧客台帳の SERIES_SECRET と同じ値。 */
   SERIES_SECRET?: string;
+  /** こつこつノート (kotsukotsu-note・会議の記録)。無い環境 (公開版など) ではノートのツールを並べない。src/note.ts */
+  NOTE?: Fetcher;
+  /** ノートへの取り次ぎを照合する値。ノートの NOTE_SERIES_SECRET と同じ値。 */
+  NOTE_SERIES_SECRET?: string;
   /** 型を外 (GitHub) に書き出す先 "owner/repo" とトークン (secret)。無ければ書き出さない。app/lib/server/templateCore.ts */
   KATA_GITHUB_REPO?: string;
   KATA_GITHUB_TOKEN?: string;

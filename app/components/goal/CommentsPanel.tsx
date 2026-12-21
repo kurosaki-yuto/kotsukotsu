@@ -10,6 +10,7 @@ import AutoGrowTextarea from "../AutoGrowTextarea";
 import { I } from "./Icon";
 // 録画 (レコ) は当社ホスト版だけ。自社専用版ではリンクを出さない
 const recRecordUrl = (..._args: unknown[]): string | null => null;
+const noteRecordUrl = (..._args: unknown[]): string | null => null;
 
 export function CommentsPanel({ goalId, goalName, workspaceId, comments, setComments, loadComments, me, members, assignees, suppressNextCommentScrollRef }: {
   goalId: string;
@@ -30,6 +31,9 @@ export function CommentsPanel({ goalId, goalName, workspaceId, comments, setComm
   // こつこつレコで録って、このタスクに付ける (2026-11-17)。使えない所では出さない。ホストはマウント後に読む
   const [recUrl, setRecUrl] = useState<string | null>(null);
   useEffect(() => { setRecUrl(recRecordUrl(window.location.host, workspaceId, goalId, goalName ?? "")); }, [workspaceId, goalId, goalName]);
+  // こつこつノートで会議を録って、このタスクに付ける (2026-12-21)。レコと同じく、使えない所では出さない
+  const [noteUrl, setNoteUrl] = useState<string | null>(null);
+  useEffect(() => { setNoteUrl(noteRecordUrl(window.location.host, workspaceId, goalId, goalName ?? "")); }, [workspaceId, goalId, goalName]);
   const [commentBody, setCommentBody] = useState("");
   const [sending, setSending] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -235,6 +239,18 @@ export function CommentsPanel({ goalId, goalName, workspaceId, comments, setComm
               >
                 <span className="w-2 h-2 rounded-full" style={{ background: "#ff3b30" }} />
                 画面を録る
+              </a>
+            )}
+            {noteUrl && (
+              <a
+                href={noteUrl}
+                target="_blank"
+                rel="noopener"
+                className="h-9 shrink-0 rounded-full px-3 flex items-center gap-1.5 text-[12px] font-medium border border-[var(--border)] bg-[var(--card,#fff)] hover:bg-[var(--hover)] transition-colors"
+                title="こつこつノートで会議を録って、文字起こしと要約をこのタスクのコメントとリソースに付ける"
+              >
+                <span className="w-2 h-2 rounded-full" style={{ background: "#ff9500" }} />
+                会議を録る
               </a>
             )}
             <button
