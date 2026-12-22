@@ -43,10 +43,14 @@ function promptFor(id: string, name: string): string {
     `e. 1つずつ実行する。start_task → 作業の手順を add_steps (子タスクにはしない) → 1つ終わるごとに check_step → complete_subtask (parent_current_state に成果の数字の今を書く)。コミットするときはメッセージに \`Task: ${id}\` を入れる`,
     "f. 成果の数字を測り直し、効いたか効かなかったかを現状に書いて a に戻る",
     "",
-    "並列で進める",
-    "- 互いの結果を待たずにできるタスク (触るファイルが重ならず、片方の結果がもう片方に要らないもの) は同時に進める。Claude Code ならサブエージェントか別のセッション、Codex・Cursor・Antigravity なら並列のエージェントに1タスクずつ渡す。同時に動かすのは最大5本。b の仮説の確かめも仮説ごとに並列で調べてよい",
-    "- 渡すときはタスクの id・完了の基準・触ってよいファイル・成果のどの数字に効かせるかを書き、そのエージェント自身に start_task・add_steps・check_step・complete_subtask を付けさせる",
-    "- あなたは各エージェントの結果を実物で確かめてから成果を測り直す。同じファイルを2つのエージェントに触らせない。承認待ちのタスクがあっても、ほかは止めない",
+    "向いている AI に振って並列で進める (あなたが頭)",
+    "- 分解・判断・結果の確かめは頭の仕事。Claude Code なら、今選べる一番上のモデルでやる (自分が下のモデルなら、分解だけ model を指定したサブエージェントに任せる)",
+    "- 最初に1回、使える AI を確かめる: Codex は `codex exec`、Gemini は `agy -p` に「OK とだけ返す」と頼む。Codex が既定のモデルで落ちたら ~/.codex/models_cache.json で visibility が list のモデルを `-m` で2つまで試す。入っていない・ログインしていない・通らない AI は、設定を頼まず、無いものとして進める",
+    "- 振り先: 人に出す文章・コード・重い判断 → Claude のサブエージェント / 調べもの・手順が決まった作業・画像づくり → Codex / 動画・音声・何百ページの資料 → Gemini。使えない AI の分と、画像の読み取りなどどれにも当たらない物は Claude。1分で済む小さい仕事は振らずに自分でやる。どれに振るかは私に聞かず決め、振り先を1行で知らせる",
+    "- 呼び方: Codex は `codex --search exec -m <通ったモデル> -s workspace-write --skip-git-repo-check -C <作業フォルダ> \"<指示>\" </dev/null` (--search は調べもののときだけ)。Gemini は使い捨てフォルダの中で `agy --sandbox -p \"<指示>\"`。どちらも裏で動かし、10分で返らなければ止めて Claude がやる",
+    "- 互いの結果を待たずにできるタスク (触るファイルが重ならない) は同時に出す。最大5本。b の仮説の確かめも並列でよい。渡すときは、やること・完了の基準・触ってよいファイルを書き、外への送信・公開・削除はさせない",
+    "- こつこつの start_task (agent に振り先の名前)・check_step・complete_subtask は、Codex・Gemini の分はあなたが付ける。Gemini には渡すファイルだけを入れた使い捨てフォルダを使い、個人情報・お客様の情報・鍵は渡さない",
+    "- 結果はあなたが実物で確かめてから成果を測り直す。承認待ちがあっても、ほかは止めない",
     "",
     "3. 止まるのは次のときだけ (確認のためには止まらない)",
     "- 成果の数字に届いた: 完了の基準の各行を ○× で報告する",
@@ -62,7 +66,7 @@ function promptFor(id: string, name: string): string {
 // (2026-09-29 黒崎)。細かい手順はこつこつ MCP の運用ルールとして接続した AI に毎回渡っているので、ここでは要点だけ書く
 function shortPromptFor(id: string, name: string): string {
   const n = name.length > 60 ? name.slice(0, 60) + "…" : name;
-  return `こつこつのタスク「${n}」(id: ${id}) を、成果が出るまで進めてください。今あるタスクを順にこなすのではなく、1) get_goal・list_subtasks・list_comments で読み、このタスクの成果を数字1つと期日で掴み、今の数字を実データで測る (基準が作業の量なら結果の数字に置き換え、そのときだけ私に確認) 2) 成果までの流れを段に分けて段ごとの数と率を表にし、率を上げたとき成果が一番増える段を1つ選び、原因の仮説を実データで当て、成果が一番動く打ち手を add_subtask でタスクにして (最大3本) start_task・add_steps・check_step・complete_subtask で実行。互いに待たずにできるタスクは並列のエージェントに渡して同時に進める 3) 成果を測り直して 2 に戻る、を成果に届くまで繰り返してください。止まるのは、外への送信・公開・金銭・契約・本番データの削除の承認、結果待ちの判定日、人にしか決められない判断のときだけ。止まるときは成果の今と次の一手を現状に書いてください。`;
+  return `こつこつのタスク「${n}」(id: ${id}) を、成果が出るまで進めてください。今あるタスクを順にこなすのではなく、1) get_goal・list_subtasks・list_comments で読み、このタスクの成果を数字1つと期日で掴み、今の数字を実データで測る (基準が作業の量なら結果の数字に置き換え、そのときだけ私に確認) 2) 成果までの流れを段に分けて段ごとの数と率を表にし、率を上げたとき成果が一番増える段を1つ選び、原因の仮説を実データで当て、成果が一番動く打ち手を add_subtask でタスクにして (最大3本) start_task・add_steps・check_step・complete_subtask で実行。互いに待たずにできるタスクは、あなたが頭になって同時に振る (文章・コード・判断は Claude、調べもの・決まった作業・画像は Codex、動画・長い資料は Gemini。使えない AI は無いものとして進める) 3) 成果を測り直して 2 に戻る、を成果に届くまで繰り返してください。止まるのは、外への送信・公開・金銭・契約・本番データの削除の承認、結果待ちの判定日、人にしか決められない判断のときだけ。止まるときは成果の今と次の一手を現状に書いてください。`;
 }
 
 // short: 短い指示文を渡す (URL の長さに上限があるアプリ)。全文はクリップボードに入れているので、足りなければ貼れる
@@ -70,8 +74,9 @@ function shortPromptFor(id: string, name: string): string {
 //   Cursor: 公式の prompt ディープリンク (cursor.com/docs/reference/deeplinks)。URL は 8000 字ほどまでという報告があるため短い方を渡す。
 //           実機で入るかは未確認 (2026-12-01 黒崎の Mac の Cursor が未ログイン) なので、画面には「コピーして開く」と出す
 const APPS = [
+  // Claude Code を頭にして、使える Codex・Gemini に振らせる (2026-12-22 黒崎)。だから一番上に置く
+  { key: "claude", label: "Claude Code で進める", note: "Claude が分解して、使える Codex・Gemini にも振り分けます", short: false, url: (q: string) => `claude://code/new?q=${q}` },
   { key: "codex", label: "Codex で進める", short: false, url: (q: string) => `codex://threads/new?prompt=${q}` },
-  { key: "claude", label: "Claude Code で進める", short: false, url: (q: string) => `claude://code/new?q=${q}` },
   { key: "antigravity", label: "Antigravity で進める", short: false, url: (q: string) => `antigravity://open?prompt=${q}` },
   { key: "cursor", label: "Cursor で進める", short: true, url: (q: string) => `cursor://anysphere.cursor-deeplink/prompt?text=${q}` },
 ] as const;
@@ -177,6 +182,9 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
               className="hidden md:block w-full text-left px-4 py-2.5 text-sm hover:bg-[var(--hover)]"
             >
               {a.label}
+              {"note" in a && (
+                <span className="block text-[11px] mt-0.5" style={{ color: "var(--muted)" }}>{a.note}</span>
+              )}
               {a.short && (
                 <span className="block text-[11px] mt-0.5" style={{ color: "var(--muted)" }}>
                   指示文をコピーして Cursor を開きます。入力欄が空なら貼り付けてください
