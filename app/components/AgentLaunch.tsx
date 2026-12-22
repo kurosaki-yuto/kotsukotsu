@@ -49,8 +49,8 @@ function promptFor(id: string, name: string): string {
     "- 振り先: 人に出す文章・コード・重い判断 → Claude のサブエージェント / 調べもの・手順が決まった作業・画像づくり → Codex / 動画・音声・何百ページの資料 → Gemini。使えない AI の分と、画像の読み取りなどどれにも当たらない物は Claude。1分で済む小さい仕事は振らずに自分でやる。どれに振るかは私に聞かず決め、振り先を1行で知らせる",
     "- 呼び方: Codex は `codex --search exec -m <通ったモデル> -s workspace-write --skip-git-repo-check -C <作業フォルダ> \"<指示>\" </dev/null` (--search は調べもののときだけ)。Gemini は使い捨てフォルダの中で `agy --sandbox -p \"<指示>\"`。どちらも裏で動かし、10分で返らなければ止めて Claude がやる",
     "- 互いの結果を待たずにできるタスク (触るファイルが重ならない) は同時に出す。最大5本。b の仮説の確かめも並列でよい。渡すときは、やること・完了の基準・触ってよいファイルを書き、外への送信・公開・削除はさせない",
-    "- こつこつの start_task (agent に振り先の名前)・check_step・complete_subtask は、Codex・Gemini の分はあなたが付ける。Gemini には渡すファイルだけを入れた使い捨てフォルダを使い、個人情報・お客様の情報・鍵は渡さない",
-    "- 結果はあなたが実物で確かめてから成果を測り直す。承認待ちがあっても、ほかは止めない",
+    "- こつこつの start_task (agent は Claude Code / Codex / Gemini のどれか。一覧に担当として出る)・check_step・complete_subtask は、Codex・Gemini の分はあなたが付ける。Gemini には渡すファイルだけを入れた使い捨てフォルダを使い、個人情報・お客様の情報・鍵は渡さない",
+    "- 結果はあなたが実物で確かめてから成果を測り直す。私の承認待ちになったら、そのタスクの現状の1行目に何ができたか、「ボール: <私の名前> (何の確認か)」の行を書く (一覧の一番上に「確認待ち」で出る)。待つ間も、ほかは止めない",
     "",
     "3. 止まるのは次のときだけ (確認のためには止まらない)",
     "- 成果の数字に届いた: 完了の基準の各行を ○× で報告する",
@@ -74,8 +74,6 @@ function shortPromptFor(id: string, name: string): string {
 //   Cursor: 公式の prompt ディープリンク (cursor.com/docs/reference/deeplinks)。URL は 8000 字ほどまでという報告があるため短い方を渡す。
 //           実機で入るかは未確認 (2026-12-01 黒崎の Mac の Cursor が未ログイン) なので、画面には「コピーして開く」と出す
 const APPS = [
-  // Claude Code を頭にして、使える Codex・Gemini に振らせる (2026-12-22 黒崎)。だから一番上に置く
-  { key: "claude", label: "Claude Code で進める", note: "Claude が分解して、使える Codex・Gemini にも振り分けます", short: false, url: (q: string) => `claude://code/new?q=${q}` },
   { key: "codex", label: "Codex で進める", short: false, url: (q: string) => `codex://threads/new?prompt=${q}` },
   { key: "antigravity", label: "Antigravity で進める", short: false, url: (q: string) => `antigravity://open?prompt=${q}` },
   { key: "cursor", label: "Cursor で進める", short: true, url: (q: string) => `cursor://anysphere.cursor-deeplink/prompt?text=${q}` },
@@ -147,7 +145,25 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
   useEffect(() => { if (!open) setCopied("idle"); }, [open]);
   const repoOk = REPO_RE.test(repo.trim());
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative flex items-center gap-1.5">
+      {/* 選ばせずに Claude Code を開く。Claude が頭になって、使える Codex・Gemini に振る (2026-12-22 黒崎)。スマホは Claude アプリに渡す */}
+      <a
+        href={`claude://code/new?q=${q}`}
+        onClick={copy}
+        title="Claude Code を指示文入りで開きます。送信すると、Claude が分解して使える Codex・Gemini にも振り分けます"
+        className="hidden md:inline-flex items-center rounded-full px-3.5 py-1 text-[12.5px] font-bold text-white hover:opacity-85 transition-opacity"
+        style={{ background: "var(--foreground)" }}
+      >
+        AIで進める
+      </a>
+      <a
+        href={mobileAppUrl(qShort, repo.trim())}
+        onClick={copy}
+        className="inline-flex md:hidden items-center rounded-full px-3.5 py-1 text-[12.5px] font-bold text-white"
+        style={{ background: "var(--foreground)" }}
+      >
+        AIで進める
+      </a>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -156,11 +172,11 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
         className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[12.5px] font-bold hover:bg-[var(--hover)] transition-colors"
         style={{ borderColor: "var(--border-strong)", color: "var(--foreground)", background: "var(--background)" }}
       >
-        AIで進める
+        ほかのAI
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
       </button>
       {open && (
-        <div role="menu" className="absolute left-0 md:left-auto md:right-0 mt-1 z-20 w-[min(300px,calc(100vw-48px))] card py-1" style={{ boxShadow: "var(--shadow-pop)" }}>
+        <div role="menu" className="absolute top-full left-0 md:left-auto md:right-0 mt-1 z-20 w-[min(300px,calc(100vw-48px))] card py-1" style={{ boxShadow: "var(--shadow-pop)" }}>
           <button
             type="button"
             role="menuitem"
@@ -182,9 +198,6 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
               className="hidden md:block w-full text-left px-4 py-2.5 text-sm hover:bg-[var(--hover)]"
             >
               {a.label}
-              {"note" in a && (
-                <span className="block text-[11px] mt-0.5" style={{ color: "var(--muted)" }}>{a.note}</span>
-              )}
               {a.short && (
                 <span className="block text-[11px] mt-0.5" style={{ color: "var(--muted)" }}>
                   指示文をコピーして Cursor を開きます。入力欄が空なら貼り付けてください
