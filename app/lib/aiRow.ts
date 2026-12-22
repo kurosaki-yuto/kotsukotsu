@@ -18,14 +18,16 @@ function aiOf(via: string): { kind: AiKind; label: string } {
   return { kind: "other", label: via };
 }
 
-/** 現状から、日付とボールの行を除いた最初の1文 */
+/** 現状から、日付とボールの行を除いた、中身のある最初の1文 */
 export function firstNote(state: string | null | undefined): string {
   for (const raw of (state ?? "").split("\n")) {
     if (/^[ \t　]*ボール[ \t　]*[:：]/.test(raw)) continue;
     const line = raw.replace(/^[ \t　]*\d{4}-\d{2}-\d{2}[ \t　]*(?:\d{1,2}:\d{2}[ \t　]*)?時点[。、:：]?[ \t　]*/, "").trim();
-    if (!line) continue;
-    const end = line.indexOf("。");
-    return end > 0 ? line.slice(0, end) : line;
+    // かっこの中の「。」では切らない。「完了」だけの文は状態の印と同じなので飛ばす
+    for (const m of line.matchAll(/(?:[(（][^)）]*[)）]|[^。])+/g)) {
+      const text = m[0].trim();
+      if (text && !/^[\d\s\-/:]*(完了|済み|終わった)?$/.test(text)) return text;
+    }
   }
   return "";
 }
