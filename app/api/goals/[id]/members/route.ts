@@ -27,7 +27,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!(await goalVisible(wctx, id))) return json({ error: "not found" }, { status: 404 });
   const body = (await req.json().catch(() => ({}))) as { memberId?: string; canEdit?: boolean };
   if (!body.memberId) return json({ error: "memberId required" }, { status: 400 });
-  await assignGoalMember(id, body.memberId, !!body.canEdit, true);
+  if (!(await assignGoalMember(id, body.memberId, !!body.canEdit, true))) return json({ error: "member not found" }, { status: 404 });
   return json({ ok: true });
 }
 

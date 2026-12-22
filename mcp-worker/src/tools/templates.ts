@@ -1,6 +1,6 @@
 // MCP ツール (templates)。index.ts の tools から切り出し。
 import { z } from "zod";
-import { applyTemplate, snapshotGoalTree, parseTemplateRow, normalizeInputs, normalizeTasks, normalizeResources, normalizeCautions, normalizeValues, missingRequiredInputs, substitute, outlineToTasks, tasksToOutline, countTasks, saveTemplate, listTemplateRevisions, revertTemplateRevision, exportTemplate, buildKataMarkdown, RESOURCE_KINDS, LIMITS as TEMPLATE_LIMITS, TEMPLATE_FUNCTIONS, TEMPLATE_VISIBILITIES, VISIBILITY_LABEL, DEFAULT_VISIBILITY, LIMIT_PRIVATE_NOTE, templateReadableSql, templateReadableBinds, redactTemplate, describeSchedule, routineSetupText, normalizeScheduleTarget, checkScheduleSettings, saveTemplateSettings, type Template, type TemplateCaution, type TemplatePatch, type TemplateRow } from "../../../app/lib/server/templateCore";
+import { applyTemplate, snapshotGoalTree, parseTemplateRow, normalizeInputs, normalizeTasks, normalizeResources, normalizeCautions, normalizeValues, missingRequiredInputs, substitute, outlineToTasks, tasksToOutline, countTasks, saveTemplate, listTemplateRevisions, revertTemplateRevision, exportTemplate, buildKataMarkdown, RESOURCE_KINDS, LIMITS as TEMPLATE_LIMITS, TEMPLATE_FUNCTIONS, TEMPLATE_VISIBILITIES, VISIBILITY_LABEL, DEFAULT_VISIBILITY, LIMIT_PRIVATE_NOTE, templateReadableSql, templateReadableBinds, redactTemplate, describeSchedule, routineSetupText, normalizeScheduleTarget, checkScheduleSettings, checkScheduleTarget, saveTemplateSettings, type Template, type TemplateCaution, type TemplatePatch, type TemplateRow } from "../../../app/lib/server/templateCore";
 import { ToolDef, assertAdmin, assertCanEdit, assertGoalInScope, assertTemplateManager, findTemplate, templateViewerOf, goalInScope, nowIso, recordRecipients, resolveWho, uid, decodeBase64, safeFileName, MAX_FILE_BYTES, type McpAuth } from "../lib";
 import { safeContentType } from "../../../app/lib/server/filesCore";
 import { isAncestorOfAny } from "../../../app/lib/server/resourcesCore";
@@ -182,7 +182,8 @@ export const templatesTools: Record<string, ToolDef> = {
       if (args.schedule !== undefined || args.schedule_target !== undefined) {
         const schedule = args.schedule !== undefined ? args.schedule : t.schedule;
         const target = args.schedule_target !== undefined ? args.schedule_target : t.schedule_target;
-        const why = await checkScheduleSettings(env.DB, wsId, t, schedule, target);
+        const why = (await checkScheduleSettings(env.DB, wsId, t, schedule, target))
+          ?? (await checkScheduleTarget(env.DB, wsId, args.schedule_target));
         if (why) throw new Error(why);
         const g = normalizeScheduleTarget(target);
         if (schedule && g) await assertCanEdit(env, wsId, auth, g.parent_id);
@@ -311,6 +312,12 @@ export const templatesTools: Record<string, ToolDef> = {
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.source_goal_id);
       await assertCanEdit(env, wsId, auth, args.source_goal_id);
+      const src = await env.DB.prepare("SELECT id FROM projects WHERE id = ? AND workspace_id = ?").bind(args.source_goal_id, wsId).first();
+      if (!src) throw new Error(`goal not found: ${args.source_goal_id}`);
+      if (args.source_comment_id) {
+        const c = await env.DB.prepare("SELECT id FROM chat_messages WHERE id = ? AND workspace_id = ?").bind(args.source_comment_id, wsId).first();
+        if (!c) throw new Error(`comment not found: ${args.source_comment_id}`);
+      }
       const fromGoal = await templateIdForGoal(env.DB, wsId, args.source_goal_id);
       const t = await findTemplate(env, wsId, args.template ?? fromGoal ?? "", auth);
       // 型から作っていないタスクを口実に、関係ない型を直させない。管理者と型を作った本人だけは別

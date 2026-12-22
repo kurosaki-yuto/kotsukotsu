@@ -194,12 +194,21 @@ export async function checkScheduleSettings(
   if (!s) return "繰り返しの書き方が正しくありません (freq: daily/weekly/monthly、time: HH:MM、weekly は weekday 0〜6、monthly は day 1〜31)";
   const g = normalizeScheduleTarget(target);
   if (!g) return "繰り返すときは、振る先 (置き場所のゴールと担当) が要ります";
+  const why = await checkScheduleTarget(db, wsId, g);
+  if (why) return why;
+  const missing = missingRequiredInputs(t.inputs, g.values);
+  if (missing.length) return `繰り返しで振るときの入力が空です: ${missing.join("、")}`;
+  return null;
+}
+
+/** 振る先のゴールと担当が、このワークスペースにあるか。繰り返しが無くても、振る先を保存するときは必ず確かめる。 */
+export async function checkScheduleTarget(db: D1Database, wsId: string, target: unknown): Promise<string | null> {
+  const g = normalizeScheduleTarget(target);
+  if (!g) return null;
   const parent = await db.prepare("SELECT id FROM projects WHERE id = ? AND workspace_id = ? AND status != 'archived'").bind(g.parent_id, wsId).first();
   if (!parent) return "振る先の置き場所 (ゴール) が見つかりません";
   const member = await db.prepare("SELECT id FROM members WHERE id = ? AND workspace_id = ?").bind(g.member_id, wsId).first();
   if (!member) return "振る先の担当が見つかりません";
-  const missing = missingRequiredInputs(t.inputs, g.values);
-  if (missing.length) return `繰り返しで振るときの入力が空です: ${missing.join("、")}`;
   return null;
 }
 

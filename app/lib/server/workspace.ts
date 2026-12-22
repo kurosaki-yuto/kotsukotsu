@@ -78,7 +78,8 @@ export async function viewRoots(ctx: WorkspaceCtx): Promise<string[] | null> {
 // (作った人は担当に付くのが普通だが、付け替えで外れても自分の作ったものは読める)。
 export async function goalVisible(ctx: WorkspaceCtx, goalId: string): Promise<boolean> {
   const roots = await viewRoots(ctx);
-  if (roots === null) return true;
+  // 管理者は全部見えるが、それは自分のワークスペースの中だけ
+  if (roots === null) return !!(await first("SELECT 1 AS ok FROM projects WHERE id = ? AND workspace_id = ?", goalId, ctx.workspaceId));
   let cur: string | null = goalId;
   let guard = 0;
   while (cur && guard++ < 50) {

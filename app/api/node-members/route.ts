@@ -28,7 +28,7 @@ export async function POST(req: Request) {
   if (!goalId) return bad("node not found", 404);
   if (!(await canManageGoal({ id: ctx.user.id, role: ctx.role }, goalId, ctx.workspaceId))) return json({ error: "forbidden" }, { status: 403 });
   if (!(await goalVisible(ctx, goalId))) return json({ error: "not found" }, { status: 404 });
-  await assignNodeMember(body.nodeId, body.memberId);
+  if (!(await assignNodeMember(body.nodeId, body.memberId))) return bad("member not found", 404);
   return json({ ok: true });
 }
 

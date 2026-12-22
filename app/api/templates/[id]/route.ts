@@ -3,7 +3,7 @@ import { requireWorkspace, viewRoots } from "../../../lib/server/workspace";
 import { getTemplate, updateTemplate, archiveTemplate, listGoalsFromTemplate, listGoals, listRevisions, templateViewer, canEditGoal } from "../../../lib/server/queries";
 import {
   normalizeResources, resourcesMissingWhy, canReadTemplate, canManageTemplate, redactTemplate, routineSetupText,
-  saveTemplateSettings, checkScheduleSettings, normalizeScheduleTarget, type TemplateSettingsPatch,
+  saveTemplateSettings, checkScheduleSettings, checkScheduleTarget, normalizeScheduleTarget, type TemplateSettingsPatch,
 } from "../../../lib/server/templateCore";
 
 export async function GET(req: Request, c: { params: Promise<{ id: string }> }) {
@@ -52,7 +52,8 @@ export async function PATCH(req: Request, c: { params: Promise<{ id: string }> }
   if (settings.schedule !== undefined || settings.schedule_target !== undefined) {
     const schedule = settings.schedule !== undefined ? settings.schedule : t.schedule;
     const target = settings.schedule_target !== undefined ? settings.schedule_target : t.schedule_target;
-    const why = await checkScheduleSettings(db(), ctx.workspaceId, t, schedule, target);
+    const why = (await checkScheduleSettings(db(), ctx.workspaceId, t, schedule, target))
+      ?? (await checkScheduleTarget(db(), ctx.workspaceId, settings.schedule_target));
     if (why) return bad(why, 400);
     const g = normalizeScheduleTarget(target);
     if (schedule && g && !(await canEditGoal({ id: ctx.user.id, email: ctx.user.email, role: ctx.role }, g.parent_id, ctx.workspaceId))) {

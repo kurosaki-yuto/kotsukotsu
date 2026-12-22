@@ -75,16 +75,21 @@ export async function getMemberAvatar(id: string, wsId: string): Promise<string 
   const r = await first<{ avatar: string | null }>("SELECT avatar FROM members WHERE id = ? AND workspace_id = ?", id, wsId);
   return r?.avatar ?? null;
 }
-export async function assignGoalMember(goalId: string, memberId: string, canEdit = false, notify = false) {
+// ゴールとメンバーが同じワークスペースのときだけ付ける。付けられない組み合わせなら false。
+export async function assignGoalMember(goalId: string, memberId: string, canEdit = false, notify = false): Promise<boolean> {
+  const pair = await first<{ member: string; goal: string }>(
+    "SELECT m.name AS member, p.name AS goal FROM projects p JOIN members m ON m.workspace_id = p.workspace_id WHERE p.id = ? AND m.id = ?",
+    goalId, memberId
+  );
+  if (!pair) return false;
   await run(
     "INSERT OR IGNORE INTO goal_members (goal_id, member_id, can_edit) VALUES (?,?,?)",
     goalId, memberId, canEdit ? 1 : 0
   );
   if (notify) {
-    const m = await first<{ name: string }>("SELECT name FROM members WHERE id = ?", memberId);
-    const g = await first<{ name: string }>("SELECT name FROM projects WHERE id = ?", goalId);
-    await createNotification({ kind: "mention", title: "アサインされました", body: `${m?.name ?? "メンバー"} が「${g?.name ?? "タスク"}」にアサインされました`, goal_id: goalId });
+    await createNotification({ kind: "mention", title: "アサインされました", body: `${pair.member ?? "メンバー"} が「${pair.goal ?? "タスク"}」にアサインされました`, goal_id: goalId });
   }
+  return true;
 }
 export async function unassignGoalMember(goalId: string, memberId: string) {
   await run("DELETE FROM goal_members WHERE goal_id = ? AND member_id = ?", goalId, memberId);
@@ -209,13 +214,17 @@ export async function listNodeMembersByGoal(goalId: string, wsId: string) {
     `SELECT nm.node_id, m.id, m.name, m.email, m.avatar, m.is_you
      FROM node_members nm
      JOIN nodes n ON n.id = nm.node_id
-     JOIN members m ON m.id = nm.member_id
+     JOIN members m ON m.id = nm.member_id AND m.workspace_id = n.workspace_id
      WHERE n.project_id = ? AND n.workspace_id = ? ORDER BY nm.assigned_at ASC`,
     goalId, wsId
   );
 }
-export async function assignNodeMember(nodeId: string, memberId: string) {
+// 小タスクとメンバーが同じワークスペースのときだけ付ける。付けられない組み合わせなら false。
+export async function assignNodeMember(nodeId: string, memberId: string): Promise<boolean> {
+  const pair = await first("SELECT 1 AS ok FROM nodes n JOIN members m ON m.workspace_id = n.workspace_id WHERE n.id = ? AND m.id = ?", nodeId, memberId);
+  if (!pair) return false;
   await run("INSERT OR IGNORE INTO node_members (node_id, member_id) VALUES (?,?)", nodeId, memberId);
+  return true;
 }
 export async function unassignNodeMember(nodeId: string, memberId: string) {
   await run("DELETE FROM node_members WHERE node_id = ? AND member_id = ?", nodeId, memberId);

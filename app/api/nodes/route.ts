@@ -28,6 +28,9 @@ export async function POST(req: Request) {
   // node ops that bypass the per-row filter, e.g. indent/outdent/move by id).
   if (!goalId || !(await getGoal(goalId, ctx.workspaceId))) return json({ error: "not found" }, { status: 404 });
   const denied = await requireGoalEdit(ctx, goalId); if (denied) return denied;
+  // 親にする小タスクは、同じゴールの中のものだけ
+  const parentId = (op === "insertAfter" ? body.parentId : op === "move" ? body.newParentId : null) as string | null | undefined;
+  if (parentId != null && (await nodeGoalId(parentId, ctx.workspaceId)) !== goalId) return json({ error: "not found" }, { status: 404 });
 
   switch (op) {
     case "insertAfter": {

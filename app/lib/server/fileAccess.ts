@@ -32,7 +32,8 @@ export function targetOfKey(wsId: string, key: string): FileTarget | null {
  */
 export async function canReadTarget(ctx: WorkspaceCtx, t: FileTarget): Promise<boolean> {
   if (t.kind === "goal") {
-    if (await goalVisible(ctx, t.goalId)) return true;
+    // キーのワークスペースは targetOfKey で確かめ済み。ゴールが消えた後のファイルも管理者は読める
+    if (ctx.role === "admin" || (await goalVisible(ctx, t.goalId))) return true;
     const roots = await viewRoots(ctx);
     return !!roots && roots.length > 0 && isAncestorOfAny(db(), ctx.workspaceId, t.goalId, roots);
   }
