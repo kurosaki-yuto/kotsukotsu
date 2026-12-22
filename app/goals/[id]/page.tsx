@@ -18,7 +18,7 @@ import { MetaSection } from "../../components/goal/MetaSection";
 import { KataPanel } from "../../components/goal/KataPanel";
 import { InheritedResources } from "../../components/goal/InheritedResources";
 import { StepsPanel } from "../../components/goal/StepsPanel";
-import { AiName, AiOpenButton, AiStateBadge } from "../../components/AiMark";
+import { AiLine, AiOpenButton, AiStateBadge } from "../../components/AiMark";
 import { aiRow, waitFirst } from "../../lib/aiRow";
 import { personKeys } from "../../lib/ball";
 import { InProgressBadge, StartButton, TaskCheck, isInProgress } from "../../components/InProgress";
@@ -47,7 +47,6 @@ export default function GoalDetail() {
   // recursive child items (subtasks == child goals)
   const [ancestors, setAncestors] = useState<{ id: string; name: string; context?: boolean }[]>([]);
   const [children, setChildren] = useState<Goal[]>([]);
-  const [nowMs, setNowMs] = useState(0); // 一覧を取り直した時刻
   const [steps, setSteps] = useState<TaskStep[]>([]);
   const [showDoneChildren, setShowDoneChildren] = useState(false);
   // 押した直後の手応え。完了にした子タスクは取り消し線で1秒ほど見せてから消え、開始した行は一瞬光る
@@ -75,7 +74,6 @@ export default function GoalDetail() {
     if (opts?.withTitle) { setTitle(b.goal.name || ""); setShowMeta(false); setShowResources(false); }
     setAncestors(b.ancestors);
     setChildren(b.children);
-    setNowMs(Date.now());
     setChildAssignees(b.childAssignees);
     setChildProgress(b.childProgress);
     setResources(b.resources);
@@ -273,14 +271,12 @@ export default function GoalDetail() {
   }
   if (!goal) return <div className="flex items-center justify-center h-full text-[var(--muted-soft)]">読み込み中…</div>;
 
-  // AI が手を付けたタスクは、担当の AI・状態・現状の1文を行に出す。自分の返事が要るものは一番上
+  // AI が手を付けたタスクは、担当の AI のロゴと名前・現状の1文・状態を行に出す。自分の返事が要るものは一番上
   const myKeys = personKeys(me?.name ?? "");
   const aiRows = new Map(children.map((c) => [c.id, aiRow(c, myKeys)]));
-  const aiCount = [...aiRows.values()].filter((a) => a !== null);
 
-  // 隠す完了: 今押した分と、AI が24時間以内に終えた分は出したままにする
-  const isHiddenDone = (c: Goal) =>
-    c.status === "done" && !recentlyDone.has(c.id) && !(aiRows.get(c.id) && c.completed_at && nowMs - Date.parse(c.completed_at) < 24 * 3600_000);
+  // 終わったタスクは一覧から消す (2026-12-22 黒崎)。今押した分だけ、消えるまで少し見せる
+  const isHiddenDone = (c: Goal) => c.status === "done" && !recentlyDone.has(c.id);
 
   const renderChildRow = (c: Goal) => {
     const done = c.status === "done";
@@ -306,7 +302,6 @@ export default function GoalDetail() {
         )}
         {/* done checkbox */}
         <TaskCheck t={c} onToggle={(d) => toggleChildDone(c.id, d)} onStop={() => startChild(c.id, false)} parent={!!prog && prog.total > prog.done} />
-        {ai && <span className="hidden sm:inline-flex shrink-0"><AiName ai={ai} /></span>}
         {/* name */}
         {editing ? (
           <input
@@ -329,9 +324,7 @@ export default function GoalDetail() {
             title={c.name}
           >
             <span className={`group-hover/name:underline ${done ? "done-label" : ""}`}>{c.name || "無題のタスク"}</span>
-            {ai?.note && <span className="block truncate text-[12.5px] text-[var(--muted)]">{ai.note}</span>}
-            {/* スマホは横幅が足りないので、AI の名前と状態を名前の下に置く */}
-            {ai && <span className="flex sm:hidden items-center gap-2 mt-1"><AiName ai={ai} /><AiStateBadge state={ai.state} /></span>}
+            {ai && <AiLine ai={ai} />}
           </button>
         )}
         {/* sub-children progress pill */}
@@ -346,13 +339,13 @@ export default function GoalDetail() {
         {/* 進行中の印 / 未着手なら「開始」(PC はホバー時だけ。スマホはタスクを開いた先のボタンで) */}
         {ai && ai.state !== "idle" ? (
           <>
-            <span className="hidden sm:inline-flex shrink-0"><AiStateBadge state={ai.state} /></span>
+            <AiStateBadge state={ai.state} />
             <AiOpenButton state={ai.state} onOpen={() => router.push(`/goals/${c.id}`)} />
           </>
         ) : (
           <InProgressBadge t={c} wrapClass="hidden sm:inline-flex" parent={!!prog && prog.total > prog.done} />
         )}
-        {!editing && ai?.state !== "wait" && ai?.state !== "stopped" && <StartButton t={c} parent={!!prog && prog.total > prog.done} onToggle={(on) => startChild(c.id, on)} wrapClass="hidden sm:inline-flex lg:opacity-60 lg:group-hover:opacity-100 transition-opacity" />}
+        {!editing && ai?.state !== "wait" && ai?.state !== "stopped" && <StartButton t={c} parent={!!prog && prog.total > prog.done} onToggle={(on) => startChild(c.id, on)} wrapClass={`hidden sm:inline-flex lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity ${ai ? "lg:opacity-0" : "lg:opacity-60"}`} />}
         {/* assignee avatars */}
         <Assignees members={ass} size={22} max={3} />
         {/* delete */}
@@ -535,9 +528,6 @@ export default function GoalDetail() {
           <div className="flex items-center justify-between mb-2 gap-3">
             <h3 className="shrink-0 whitespace-nowrap text-[16px] font-bold flex items-center gap-2">
               <I d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />タスク
-              {aiCount.length > 0 && (
-                <span className="text-[12.5px] font-normal text-[var(--muted)]">AIの分 {aiCount.filter((a) => a.state === "done").length}/{aiCount.length} 終わった</span>
-              )}
             </h3>
             <span className="hidden sm:inline text-[11.5px] text-[var(--muted-soft)]">クリックで中に入れます（タスクの中にさらにタスク）</span>
           </div>

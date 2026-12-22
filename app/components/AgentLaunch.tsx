@@ -1,5 +1,6 @@
 "use client";
 
+import { AiLogo } from "./AiMark";
 import { useEffect, useRef, useState } from "react";
 import { mcpConnectHint } from "../lib/hosts";
 import { claudeCodeWebUrl } from "../lib/claudeLinks";
@@ -74,10 +75,12 @@ function shortPromptFor(id: string, name: string): string {
 //   Cursor: 公式の prompt ディープリンク (cursor.com/docs/reference/deeplinks)。URL は 8000 字ほどまでという報告があるため短い方を渡す。
 //           実機で入るかは未確認 (2026-12-01 黒崎の Mac の Cursor が未ログイン) なので、画面には「コピーして開く」と出す
 const APPS = [
-  { key: "codex", label: "Codex で進める", short: false, url: (q: string) => `codex://threads/new?prompt=${q}` },
-  { key: "antigravity", label: "Antigravity で進める", short: false, url: (q: string) => `antigravity://open?prompt=${q}` },
-  { key: "cursor", label: "Cursor で進める", short: true, url: (q: string) => `cursor://anysphere.cursor-deeplink/prompt?text=${q}` },
+  { key: "claude", logo: "claude", label: "Claude Code", short: false, url: (q: string) => `claude://code/new?q=${q}` },
+  { key: "codex", logo: "codex", label: "Codex", short: false, url: (q: string) => `codex://threads/new?prompt=${q}` },
+  { key: "antigravity", logo: "antigravity", label: "Antigravity", short: false, url: (q: string) => `antigravity://open?prompt=${q}` },
+  { key: "cursor", logo: "cursor", label: "Cursor", short: true, url: (q: string) => `cursor://anysphere.cursor-deeplink/prompt?text=${q}` },
 ] as const;
+const ITEM = "items-center gap-3 w-full text-left px-4 py-2.5 text-sm font-bold hover:bg-[var(--hover)]";
 
 // クラウドの Claude Code で作業させるリポジトリ (owner/repo)。人によって違うので、その人の端末に覚えておく
 const CLOUD_REPO_KEY = "kk:cloudRepo";
@@ -145,13 +148,13 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
   useEffect(() => { if (!open) setCopied("idle"); }, [open]);
   const repoOk = REPO_RE.test(repo.trim());
   return (
-    <div ref={ref} className="relative flex items-center gap-1.5">
+    <div ref={ref} className="relative flex items-center">
       {/* 選ばせずに Claude Code を開く。Claude が頭になって、使える Codex・Gemini に振る (2026-12-22 黒崎)。スマホは Claude アプリに渡す */}
       <a
         href={`claude://code/new?q=${q}`}
         onClick={copy}
         title="Claude Code を指示文入りで開きます。送信すると、Claude が分解して使える Codex・Gemini にも振り分けます"
-        className="hidden md:inline-flex items-center rounded-full px-3.5 py-1 text-[12.5px] font-bold text-white hover:opacity-85 transition-opacity"
+        className="hidden md:inline-flex items-center rounded-l-full pl-3.5 pr-2.5 py-1 text-[12.5px] font-bold text-white hover:opacity-85 transition-opacity"
         style={{ background: "var(--foreground)" }}
       >
         AIで進める
@@ -159,7 +162,7 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
       <a
         href={mobileAppUrl(qShort, repo.trim())}
         onClick={copy}
-        className="inline-flex md:hidden items-center rounded-full px-3.5 py-1 text-[12.5px] font-bold text-white"
+        className="inline-flex md:hidden items-center rounded-l-full pl-3.5 pr-2.5 py-1 text-[12.5px] font-bold text-white"
         style={{ background: "var(--foreground)" }}
       >
         AIで進める
@@ -169,70 +172,42 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[12.5px] font-bold hover:bg-[var(--hover)] transition-colors"
-        style={{ borderColor: "var(--border-strong)", color: "var(--foreground)", background: "var(--background)" }}
+        aria-label="使う AI を選ぶ"
+        title="使う AI を選ぶ"
+        className="inline-flex self-stretch items-center rounded-r-full pl-1.5 pr-2.5 text-white hover:opacity-85 transition-opacity"
+        style={{ background: "var(--foreground)", borderLeft: "1px solid rgba(255,255,255,.28)" }}
       >
-        ほかのAI
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
       </button>
       {open && (
-        <div role="menu" className="absolute top-full left-0 md:left-auto md:right-0 mt-1 z-20 w-[min(300px,calc(100vw-48px))] card py-1" style={{ boxShadow: "var(--shadow-pop)" }}>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => { void copyOnly(); }}
-            className="block w-full text-left px-4 py-2.5 text-sm hover:bg-[var(--hover)] border-b"
-            style={{ borderColor: "var(--border)" }}
-          >
-            {copied === "ok" ? "コピーしました" : "指示文をコピー"}
-            <span className="block text-[11px] mt-0.5" style={{ color: copied === "ng" ? "var(--danger)" : "var(--muted)" }}>
-              {copied === "ng" ? "コピーできませんでした。ブラウザの設定を確認してください" : "開かずにコピーだけします。好きな AI に貼って使えます"}
-            </span>
-          </button>
+        <div role="menu" className="absolute top-full left-0 md:left-auto md:right-0 mt-1 z-20 w-[min(270px,calc(100vw-48px))] card py-1" style={{ boxShadow: "var(--shadow-pop)" }}>
+          {/* PC: デスクトップアプリを指示文入りで開く */}
           {APPS.map((a) => (
             <a
               key={a.key}
               role="menuitem"
               href={a.url(a.short ? qShort : q)}
               onClick={() => { copy(); setOpen(false); }}
-              className="hidden md:block w-full text-left px-4 py-2.5 text-sm hover:bg-[var(--hover)]"
+              title={a.short ? "指示文をコピーして開きます。入力欄が空なら貼り付けてください" : undefined}
+              className={`hidden md:flex ${ITEM}`}
             >
-              {a.label}
-              {a.short && (
-                <span className="block text-[11px] mt-0.5" style={{ color: "var(--muted)" }}>
-                  指示文をコピーして Cursor を開きます。入力欄が空なら貼り付けてください
-                </span>
-              )}
+              <AiLogo kind={a.logo} size={20} />{a.label}
             </a>
           ))}
           {/* スマホの Claude アプリに指示文とリポジトリを直接渡す (公式のモバイル用リンク) */}
-          <a
-            role="menuitem"
-            href={mobileAppUrl(qShort, repo.trim())}
-            onClick={() => { copy(); setOpen(false); }}
-            className="block md:hidden w-full text-left px-4 py-2.5 text-sm hover:bg-[var(--hover)]"
-          >
-            Claude アプリで進める
-            <span className="block text-[11px] mt-0.5" style={{ color: "var(--muted)" }}>
-              アプリに渡します。入っていなければ貼り付けてください (コピー済み)
-            </span>
+          <a role="menuitem" href={mobileAppUrl(qShort, repo.trim())} onClick={() => { copy(); setOpen(false); }} className={`flex md:hidden ${ITEM}`}>
+            <AiLogo kind="claude" size={20} />Claude アプリ
           </a>
-          <a
-            role="menuitem"
-            href={cloudUrl(text, repo.trim())}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => { copy(); setOpen(false); }}
-            className="block w-full text-left px-4 py-2.5 text-sm hover:bg-[var(--hover)] md:border-t"
-            style={{ borderColor: "var(--border)" }}
-          >
-            ブラウザの Claude Code で進める
-            <span className="block text-[11px] mt-0.5" style={{ color: "var(--muted)" }}>
-              アプリに渡さずブラウザで claude.ai/code を開きます。指示文が確実に入ります
-            </span>
+          {/* アプリに渡さずブラウザで開く。指示文が確実に入る */}
+          <a role="menuitem" href={cloudUrl(text, repo.trim())} target="_blank" rel="noopener noreferrer" onClick={() => { copy(); setOpen(false); }} className={`flex ${ITEM}`}>
+            <AiLogo kind="claude" size={20} />Claude Code（ブラウザ）
           </a>
-          <label className="block px-4 pt-1 pb-2 text-[11px]" style={{ color: "var(--muted)" }}>
-            Claude アプリ・クラウドで使うリポジトリ (owner/repo)
+          <button type="button" role="menuitem" onClick={() => { void copyOnly(); }} className={`flex ${ITEM} border-t`} style={{ borderColor: "var(--border)", color: copied === "ng" ? "var(--danger)" : undefined }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></svg>
+            {copied === "ok" ? "コピーしました" : copied === "ng" ? "コピーできませんでした" : "指示文をコピー"}
+          </button>
+          <label className="block px-4 pt-2.5 pb-2 text-[11px] border-t" style={{ color: "var(--muted)", borderColor: "var(--border)" }}>
+            スマホ・ブラウザの Claude で使うリポジトリ
             <input
               value={repo}
               onChange={(e) => saveRepo(e.target.value)}
@@ -248,9 +223,6 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
               {repo && !repoOk ? "owner/repo の形で入れてください" : "空なら開いた先で選びます。この端末に覚えます"}
             </span>
           </label>
-          <div className="px-4 pt-1 pb-1.5 text-[11px] border-t" style={{ color: "var(--muted)", borderColor: "var(--border)" }}>
-            指示文を入れた状態で開きます (コピーもしています)
-          </div>
         </div>
       )}
     </div>
