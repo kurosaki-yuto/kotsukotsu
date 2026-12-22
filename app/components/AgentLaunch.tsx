@@ -4,6 +4,7 @@ import { AiLogo } from "./AiMark";
 import { useEffect, useRef, useState } from "react";
 import { mcpConnectHint } from "../lib/hosts";
 import { claudeCodeWebUrl } from "../lib/claudeLinks";
+import { APPS, useDefaultAi } from "../lib/aiLaunch";
 
 // ゴール詳細の「完了にする」の横に置く「AIで進める」プルダウン。
 // このゴールの指示文を入れた状態で AI を開く (送信は本人が Enter)。
@@ -70,16 +71,8 @@ function shortPromptFor(id: string, name: string): string {
   return `こつこつのタスク「${n}」(id: ${id}) を、成果が出るまで進めてください。今あるタスクを順にこなすのではなく、1) get_goal・list_subtasks・list_comments で読み、このタスクの成果を数字1つと期日で掴み、今の数字を実データで測る (基準が作業の量なら結果の数字に置き換え、そのときだけ私に確認) 2) 成果までの流れを段に分けて段ごとの数と率を表にし、率を上げたとき成果が一番増える段を1つ選び、原因の仮説を実データで当て、成果が一番動く打ち手を add_subtask でタスクにして (最大3本) start_task・add_steps・check_step・complete_subtask で実行。互いに待たずにできるタスクは、あなたが頭になって同時に振る (文章・コード・判断は Claude、調べもの・決まった作業・画像は Codex、動画・長い資料は Gemini。使えない AI は無いものとして進める) 3) 成果を測り直して 2 に戻る、を成果に届くまで繰り返してください。止まるのは、外への送信・公開・金銭・契約・本番データの削除の承認、結果待ちの判定日、人にしか決められない判断のときだけ。止まるときは成果の今と次の一手を現状に書いてください。`;
 }
 
-// short: 短い指示文を渡す (URL の長さに上限があるアプリ)。全文はクリップボードに入れているので、足りなければ貼れる
-//   Antigravity: antigravity://open?prompt= でホームの入力欄に入る (2.34.0 の画面のコードで確認、2026-12-01 全文が入るのを Mac で確認)
-//   Cursor: 公式の prompt ディープリンク (cursor.com/docs/reference/deeplinks)。URL は 8000 字ほどまでという報告があるため短い方を渡す。
-//           実機で入るかは未確認 (2026-12-01 黒崎の Mac の Cursor が未ログイン) なので、画面には「コピーして開く」と出す
-const APPS = [
-  { key: "claude", logo: "claude", label: "Claude Code", short: false, url: (q: string) => `claude://code/new?q=${q}` },
-  { key: "codex", logo: "codex", label: "Codex", short: false, url: (q: string) => `codex://threads/new?prompt=${q}` },
-  { key: "antigravity", logo: "antigravity", label: "Antigravity", short: false, url: (q: string) => `antigravity://open?prompt=${q}` },
-  { key: "cursor", logo: "cursor", label: "Cursor", short: true, url: (q: string) => `cursor://anysphere.cursor-deeplink/prompt?text=${q}` },
-] as const;
+const NEW_TAB = { target: "_blank", rel: "noopener noreferrer" };
+const MAIN = "items-center rounded-l-full pl-3.5 pr-2.5 py-1 text-[12.5px] font-bold text-white hover:opacity-85 transition-opacity";
 const ITEM = "items-center gap-3 w-full text-left px-4 py-2.5 text-sm font-bold hover:bg-[var(--hover)]";
 
 // クラウドの Claude Code で作業させるリポジトリ (owner/repo)。人によって違うので、その人の端末に覚えておく
@@ -103,6 +96,7 @@ function mobileAppUrl(q: string, repo: string): string {
 export default function AgentLaunch({ goalId, goalName }: { goalId: string; goalName: string }) {
   const [open, setOpen] = useState(false);
   const [repo, setRepo] = useState("");
+  const def = useDefaultAi();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     try { setRepo(localStorage.getItem(CLOUD_REPO_KEY) ?? ""); } catch { /* private mode */ }
@@ -146,23 +140,27 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
     if (ok) setTimeout(() => { setCopied("idle"); setOpen(false); }, 1200);
   };
   useEffect(() => { if (!open) setCopied("idle"); }, [open]);
+  const app = APPS.find((a) => a.key === def); // 無ければブラウザ
+  const web = cloudUrl(text, repo.trim());
   const repoOk = REPO_RE.test(repo.trim());
   return (
     <div ref={ref} className="relative flex items-center">
-      {/* 選ばせずに Claude Code を開く。Claude が頭になって、使える Codex・Gemini に振る (2026-12-22 黒崎)。スマホは Claude アプリに渡す */}
+      {/* 選ばせずに、設定 › 個人設定 で選んだ AI を開く (最初は Claude Code。頭になって使える Codex・Gemini に振る)。スマホは Claude アプリに渡す */}
       <a
-        href={`claude://code/new?q=${q}`}
+        href={app ? app.url(app.short ? qShort : q) : web}
+        {...(app ? {} : NEW_TAB)}
         onClick={copy}
-        title="Claude Code を指示文入りで開きます。送信すると、Claude が分解して使える Codex・Gemini にも振り分けます"
-        className="hidden md:inline-flex items-center rounded-l-full pl-3.5 pr-2.5 py-1 text-[12.5px] font-bold text-white hover:opacity-85 transition-opacity"
+        title={`${app ? app.label : "ブラウザの Claude Code"} を指示文入りで開きます。開く AI は 設定 › 個人設定 で変えられます`}
+        className={`hidden md:inline-flex ${MAIN}`}
         style={{ background: "var(--foreground)" }}
       >
         AIで進める
       </a>
       <a
-        href={mobileAppUrl(qShort, repo.trim())}
+        href={app ? mobileAppUrl(qShort, repo.trim()) : web}
+        {...(app ? {} : NEW_TAB)}
         onClick={copy}
-        className="inline-flex md:hidden items-center rounded-l-full pl-3.5 pr-2.5 py-1 text-[12.5px] font-bold text-white"
+        className={`inline-flex md:hidden ${MAIN}`}
         style={{ background: "var(--foreground)" }}
       >
         AIで進める
@@ -199,7 +197,7 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
             <AiLogo kind="claude" size={20} />Claude アプリ
           </a>
           {/* アプリに渡さずブラウザで開く。指示文が確実に入る */}
-          <a role="menuitem" href={cloudUrl(text, repo.trim())} target="_blank" rel="noopener noreferrer" onClick={() => { copy(); setOpen(false); }} className={`flex ${ITEM}`}>
+          <a role="menuitem" href={web} {...NEW_TAB} onClick={() => { copy(); setOpen(false); }} className={`flex ${ITEM}`}>
             <AiLogo kind="claude" size={20} />Claude Code（ブラウザ）
           </a>
           <button type="button" role="menuitem" onClick={() => { void copyOnly(); }} className={`flex ${ITEM} border-t`} style={{ borderColor: "var(--border)", color: copied === "ng" ? "var(--danger)" : undefined }}>
