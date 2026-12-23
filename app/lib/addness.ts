@@ -29,7 +29,7 @@ function announce(event: string, detail?: unknown) {
 }
 // 返り値は呼び手が型を付ける (各関数の as ...)。ここで any を使う
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function api(path: string, init?: RequestInit, started?: Promise<Response>): Promise<any> {
+export async function api(path: string, init?: RequestInit, started?: Promise<Response>): Promise<any> {
   let r: Response;
   try {
     r = await (started ?? fetch(path, {
