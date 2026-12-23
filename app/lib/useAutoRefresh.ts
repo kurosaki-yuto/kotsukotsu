@@ -17,12 +17,14 @@ export function useAutoRefresh(fn: () => void, opts?: { intervalMs?: number; ena
     // focus と visibilitychange は同時に来る。変更の知らせは AI が動いている間は続けて来る。
     // MIN_GAP_MS に1回までにまとめ、間に来た変更の知らせは落とさず最後に1回取り直す
     let last = 0;
+    let missed = false; // 隠れている間に来た変更の知らせ。見えたら間隔に関係なく1回取り直す
     let later: ReturnType<typeof setTimeout> | null = null;
     const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
-    const go = () => { later = null; if (!visible()) return; last = Date.now(); ref.current(); };
-    const run = () => { if (visible() && !later && Date.now() - last >= MIN_GAP_MS) go(); };
+    const go = () => { later = null; if (!visible()) { missed = true; return; } missed = false; last = Date.now(); ref.current(); };
+    const run = () => { if (visible() && !later && (missed || Date.now() - last >= MIN_GAP_MS)) go(); };
     const onChanged = () => {
-      if (later || !visible()) return;
+      if (!visible()) { missed = true; return; }
+      if (later) return;
       later = setTimeout(go, Math.max(0, last + MIN_GAP_MS - Date.now()));
     };
     const iv = setInterval(run, intervalMs);

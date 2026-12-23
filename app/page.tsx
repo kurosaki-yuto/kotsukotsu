@@ -20,7 +20,7 @@ import {
 } from "./lib/addness";
 import type { Goal } from "./lib/db";
 import { useAutoRefresh } from "./lib/useAutoRefresh";
-import { asFull, needsFullFetch, getBoardCache, getBoardView, mergeRecent, patchBoardGoal, saveBoardView, setBoardCache, type Board } from "./lib/boardCache";
+import { asFull, clearBoardCache, needsFullFetch, getBoardCache, getBoardView, mergeRecent, patchBoardGoal, saveBoardView, setBoardCache, type Board } from "./lib/boardCache";
 import { useRowFx } from "./lib/useRowFx";
 import BoardSummary from "./components/BoardSummary";
 import WelcomeSetup from "./components/WelcomeSetup";
@@ -108,9 +108,11 @@ export default function TasksPage() {
     seededCollapse.current = activeOnly ? "active" : "full";
   };
 
+  const shown = useRef(saved?.b ?? null); // いま画面に出している控え
   const showBoard = () => {
     const b = getBoardCache();
     if (!b) return;
+    shown.current = b;
     const v = boardView(b);
     applyView(v.visible, v.operable);
     setMembers(b.members);
@@ -136,6 +138,8 @@ export default function TasksPage() {
         next = asFull(all, members);
       } else {
         const d = await getBoardDelta(b.hash);
+        // 別のタブで会社や利用者が切り替わっていた。前の一覧と混ぜずに、丸ごと開き直す
+        if (d && b.view && d.view !== b.view) { clearBoardCache(); window.location.reload(); return; }
         if (d) next = { all: mergeRecent(b.all, d.goals), members: { ...b.members, ...Object.fromEntries(d.goals.map((g) => [g.id, d.members[g.id] ?? []])) }, hash: d.hash, fullAt: b.fullAt };
       }
       if (next) {
@@ -147,7 +151,7 @@ export default function TasksPage() {
           setBoardCache({ ...b, ...next, mine });
           showBoard();
         }
-      }
+      } else if (getBoardCache() !== shown.current) showBoard(); // 離れている間に、前の画面の書き込みが控えだけ進めていた
     } catch { /* 前の表示を残す。失敗は api() が上部のバナーで知らせる */ }
     finally { s.busy = false; }
     if (s.again && s.writing === 0) { const again = s.again; s.again = null; await refresh(again.full); }
@@ -157,10 +161,12 @@ export default function TasksPage() {
     const s = sync.current;
     s.edits += 1; s.writing += 1;
     if (id) { patchBoardGoal(id, patch); showBoard(); }
-    try { await write(); } catch { /* tolerate — 取り直しで本当の状態に戻る */ }
+    // 失敗したら全件で取り直す。先に画面へ出した変更は、差分だけでは元に戻らないことがある
+    try { await write(); } catch { full = true; }
     finally { s.edits += 1; s.writing -= 1; }
+    const needFull = full || !!s.again?.full;
     s.again = null;
-    await refresh(full);
+    await refresh(needFull);
   };
 
   useEffect(() => {
@@ -177,7 +183,7 @@ export default function TasksPage() {
         const activeP = listGoals({ activeOnly: true, context: true }).catch(() => null);
         const goalsP = listGoals({ context: true }).catch(() => null);
         const membersP = listGoalMembersAll().catch(() => null);
-        const me = await getMe().catch(() => ({ user: null, needsBootstrap: false, scopeGoalId: null }));
+        const me = await getMe().catch(() => ({ user: null, needsBootstrap: false, scopeGoalId: null, view: null }));
         const isAdmin = me?.user?.role === "admin";
         const isScoped = !!me?.scopeGoalId;
         if (!alive) return;
@@ -216,7 +222,7 @@ export default function TasksPage() {
         if (byGoal) setMembers(byGoal);
         const mine = mineP ? (await mineP).map((t) => t.id) : null;
         // 取れなかったものがあれば、次の取り直しで全件を取る (fullAt = 0)
-        setBoardCache({ admin: isAdmin, scoped: isScoped, email: me?.user?.email ?? null, all, mine, members: byGoal ?? {}, hash: null, fullAt: got && byGoal ? Date.now() : 0 });
+        setBoardCache({ admin: isAdmin, scoped: isScoped, email: me?.user?.email ?? null, view: me?.view ?? null, all, mine, members: byGoal ?? {}, hash: null, fullAt: got && byGoal ? Date.now() : 0 });
         // 読み込み中に押された分は、古い返事で戻っているかもしれないので取り直す
         if (sync.current.edits > 0) void refresh();
       } catch {

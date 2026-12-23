@@ -276,6 +276,13 @@ export const goalsTools: Record<string, ToolDef> = {
         fields.push("criteria_updated_at = CASE WHEN completion_criteria IS NOT ? THEN ? ELSE criteria_updated_at END");
         binds.push(args.completion_criteria, nowIso());
       }
+      // 終わった日時も残す。無いと「今日終えた」と一覧の取り直しに出てこない
+      if (args.status === "done") {
+        fields.push("completed_at = COALESCE(completed_at, ?)");
+        binds.push(nowIso());
+      } else if (args.status === "active") {
+        fields.push("completed_at = NULL");
+      }
       // archiving convenience: stamp archived_at when status flips to archived
       if (args.status === "archived") {
         fields.push("archived_at = ?");

@@ -7,7 +7,7 @@ import {
   type DoneCounts,
 } from "../lib/addness";
 import { useAutoRefresh } from "../lib/useAutoRefresh";
-import { getDoneCache, setDoneCache } from "../lib/boardCache";
+import { boardGeneration, getDoneCache, setDoneCache } from "../lib/boardCache";
 import { DoneCountsBody, myDoneToday } from "./DoneCounts";
 
 // 期限切れ・期限が近い・今日終えたを、件数付きで別々に表示する。
@@ -33,7 +33,7 @@ export default function BoardSummary({ myEmail, deadlines }: { myEmail: string |
   const [done, setDone] = useState<DoneCounts | null>(getDoneCache);
   const [open, setOpen] = useState<Key | null>(null);
 
-  const loadDone = useCallback(async () => { try { const d = await getDoneCounts(); setDoneCache(d); setDone(d); } catch { /* バナー */ } }, []);
+  const loadDone = useCallback(async () => { const gen = boardGeneration(); try { const d = await getDoneCounts(); if (gen !== boardGeneration()) return; setDoneCache(d); setDone(d); } catch { /* バナー */ } }, []);
   const loadAll = useCallback(() => { void loadDone(); }, [loadDone]);
   useEffect(() => { loadAll(); }, [loadAll]);
   // 現状は AI が書き換えるので、戻ってきたとき・変更の知らせで読み直す (間隔は長め)

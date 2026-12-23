@@ -1,4 +1,4 @@
-import { json } from "../../lib/server/db";
+import { all, json } from "../../lib/server/db";
 import { requireWorkspace, viewRoots, ancestorContext } from "../../lib/server/workspace";
 import { listGoals, listGoalMembersAll } from "../../lib/server/queries";
 
@@ -16,13 +16,31 @@ export async function GET(req: Request) {
     roots === null ? Promise.resolve([]) : ancestorContext(ctx, roots),
   ]);
   const have = new Set(goals.map((g) => g.id));
-  for (const a of above) if (!have.has(a.id)) goals.push(a);
+  // above は「担当の上」を全部返すので、範囲の中の古い完了 (上の recent に入らない) も混ざる。
+  // それを閲覧だけの行として返すと、手元の正しい行を上書きしてしまうので外す
+  const extra = above.filter((a) => !have.has(a.id));
+  if (extra.length && roots) {
+    const inside = await all<{ id: string }>(
+      `WITH RECURSIVE up(o, id, d) AS (
+         SELECT value, value, 0 FROM json_each(?)
+         UNION
+         SELECT up.o, p.parent_goal_id, up.d + 1 FROM up CROSS JOIN projects p ON p.id = up.id
+          WHERE p.workspace_id = ? AND p.parent_goal_id IS NOT NULL AND up.d < 30
+       )
+       SELECT DISTINCT o AS id FROM up WHERE id IN (SELECT value FROM json_each(?))`,
+      JSON.stringify(extra.map((a) => a.id)), ctx.workspaceId, JSON.stringify(roots)
+    );
+    const skip = new Set(inside.map((r) => r.id));
+    for (const a of extra) if (!skip.has(a.id)) goals.push(a);
+  }
   const members: Record<string, unknown[]> = {};
   for (const [id, ms] of Object.entries(byGoal)) members[id] = ms.map((m) => ({ ...m, can_edit: !!m.can_edit, is_you: !!m.is_you }));
 
-  const body = JSON.stringify({ goals, members });
+  // 誰の・どの会社の一覧か。別のタブで会社や利用者を切り替えたとき、画面側が前の控えと混ぜないための印
+  const view = `${ctx.user.id}:${ctx.workspaceId}:${ctx.role}:${ctx.scopeGoalId ?? ""}`;
+  const body = JSON.stringify({ view, goals, members });
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
   const hash = [...new Uint8Array(digest).slice(0, 12)].map((b) => b.toString(16).padStart(2, "0")).join("");
   if (new URL(req.url).searchParams.get("known") === hash) return new Response(null, { status: 204 });
-  return json({ hash, goals, members });
+  return json({ hash, view, goals, members });
 }

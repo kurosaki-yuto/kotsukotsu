@@ -7,6 +7,7 @@ export type Board = {
   admin: boolean;
   scoped: boolean;
   email: string | null;
+  view: string | null; // 誰の・どの会社の一覧か (/api/board の view)
   all: Goal[]; // 完了も含む全件 (担当で絞る前)
   mine: string[] | null; // 普通のメンバーだけ: 自分の担当の id
   members: Record<string, GoalMember[]>;
@@ -17,6 +18,7 @@ type View = { collapsed: Set<string>; doneShown: Set<string>; scroll: number };
 
 let board: Board | null = null;
 let view: View | null = null;
+let gen = 0; // 控えを捨てるたびに増やす。捨てる前に出した取得の返事を、次の人の控えに入れないため
 let done: DoneCounts | null = null; // 「今日終えた」。遅れて入ると一覧が下へずれるので、前の数をすぐ出す
 
 const FULL_EVERY_MS = 10 * 60 * 1000; // 1日より前に終わったものの変更は、この間隔の全件取得で拾う
@@ -31,7 +33,13 @@ export function saveBoardView(v: Partial<View>): void {
   view = { ...(view ?? { collapsed: new Set(), doneShown: new Set(), scroll: 0 }), ...v };
 }
 /** ログアウト・ログイン切れ。次の人に前の人の一覧を見せない */
-export function clearBoardCache(): void { board = null; view = null; done = null; }
+export function clearBoardCache(): void { board = null; view = null; done = null; gen++; }
+export function boardGeneration(): number { return gen; }
+/** 次の取り直しを全件にする。1日より前に終わったものを書き換えた・何かを消したとき (差分には出てこない) */
+export function expireBoard(): void { if (board) board = { ...board, fullAt: 0 }; }
+export function expireBoardIfDone(id: string): void {
+  if (board?.all.some((g) => g.id === id && g.status === "done")) expireBoard();
+}
 export function getDoneCache(): DoneCounts | null { return done; }
 export function setDoneCache(d: DoneCounts): void { done = d; }
 

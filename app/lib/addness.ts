@@ -1,5 +1,6 @@
 "use client";
 
+import { expireBoard, expireBoardIfDone } from "./boardCache";
 import {
   type Goal,
   type DbNode,
@@ -59,7 +60,7 @@ async function api(path: string, init?: RequestInit): Promise<any> {
 // ---------- current user / role ----------
 export type Me = { id: string; email: string; name: string | null; role: string };
 
-type MeResp = { user: Me | null; needsBootstrap: boolean; scopeGoalId?: string | null };
+type MeResp = { user: Me | null; needsBootstrap: boolean; scopeGoalId?: string | null; view?: string | null };
 // Several components ask "who am I" on mount (page, Outliner, header); each was a
 // separate ~0.8s round trip fired back to back. Share one in-flight/recent answer.
 let meCache: { at: number; p: Promise<MeResp> } | null = null;
@@ -166,12 +167,14 @@ export async function createGoal(name: string): Promise<Goal> {
 
 export async function updateGoal(id: string, patch: Partial<Goal>): Promise<void> {
   await api(`/api/goals/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+  expireBoardIfDone(id);
   // 先読み済みの古い中身 (名前など) で詳細画面を描かないよう捨てる
   bundleCache.delete(id);
 }
 
 export async function archiveGoal(id: string): Promise<void> {
   await api(`/api/goals/${id}`, { method: "DELETE" });
+  expireBoard();
 }
 
 
@@ -358,18 +361,21 @@ export async function listGoalMembersAll(): Promise<Record<string, GoalMember[]>
   return (await takePrefetched(path, () => api(path))) as Record<string, GoalMember[]>;
 }
 // 開いているトップの取り直し。中身が前と同じなら null
-export type BoardDelta = { hash: string; goals: Goal[]; members: Record<string, GoalMember[]> };
+export type BoardDelta = { view: string; hash: string; goals: Goal[]; members: Record<string, GoalMember[]> };
 export async function getBoardDelta(known: string | null): Promise<BoardDelta | null> {
   return (await api(`/api/board${known ? `?known=${known}` : ""}`)) as BoardDelta | null;
 }
 export async function assignGoalMember(goalId: string, memberId: string, canEdit = false): Promise<void> {
   await api(`/api/goals/${goalId}/members`, { method: "POST", body: JSON.stringify({ memberId, canEdit }) });
+  expireBoardIfDone(goalId);
 }
 export async function setGoalMemberEdit(goalId: string, memberId: string, canEdit: boolean): Promise<void> {
   await api(`/api/goals/${goalId}/members`, { method: "PATCH", body: JSON.stringify({ memberId, canEdit }) });
+  expireBoardIfDone(goalId);
 }
 export async function unassignGoalMember(goalId: string, memberId: string): Promise<void> {
   await api(`/api/goals/${goalId}/members`, { method: "DELETE", body: JSON.stringify({ memberId }) });
+  expireBoardIfDone(goalId);
 }
 export type MemberGoal = { id: string; name: string; emoji: string | null; status: string; parent_goal_id: string | null; can_edit: boolean };
 export async function listMemberGoals(memberId: string): Promise<MemberGoal[]> {
@@ -458,21 +464,23 @@ export type GoalBundle = {
 };
 const bundleCache = new Map<string, GoalBundle>();
 const bundleInflight = new Map<string, Promise<GoalBundle>>();
+let bundleGen = 0;
 let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function cachedGoalBundle(id: string): GoalBundle | null {
   return bundleCache.get(id) ?? null;
 }
 export async function getGoalBundle(id: string): Promise<GoalBundle> {
+  const gen = bundleGen;
   const b = (await api(`/api/goals/${id}/bundle`)) as GoalBundle;
-  bundleCache.set(id, b);
+  if (gen === bundleGen) bundleCache.set(id, b); // 待っている間にログアウトしていたら残さない
   return b;
 }
 // 画面を開くとき用。押す直前に始まった先読みがあれば、それを待つ (同じものを2回取りに行かない)
 export function openGoalBundle(id: string): Promise<GoalBundle> {
   return bundleInflight.get(id) ?? getGoalBundle(id);
 }
-export function clearBundleCache(): void { bundleCache.clear(); }
+export function clearBundleCache(): void { bundleGen++; bundleCache.clear(); bundleInflight.clear(); }
 /** 押した瞬間の先読み (指が離れて画面が変わるまでの間も使う) */
 export function warmGoalBundle(id: string): void {
   if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = null; }

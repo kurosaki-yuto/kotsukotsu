@@ -68,13 +68,13 @@ export async function toggleNodeComplete(id: string, completed: boolean, wsId: s
     );
     if (prog && prog.total > 0 && prog.done === prog.total) {
       await run("UPDATE members SET points = points + 10 WHERE is_you = 1 AND workspace_id = ?", wsId);
-      await run("UPDATE projects SET status = 'done' WHERE id = ? AND workspace_id = ?", node.project_id, wsId);
+      await run("UPDATE projects SET status = 'done', completed_at = COALESCE(completed_at, ?) WHERE id = ? AND workspace_id = ?", nowIso(), node.project_id, wsId);
       // 小タスクが全部終わってゴールが閉じるときも、配下のゴールと小タスクを連れていく。
       await cascadeGoalDone(node.project_id, wsId);
       await createNotification({ kind: "streak", title: "大ゴール達成", body: `「${node.gname ?? "ゴール"}」のタスクをすべて完了しました`, goal_id: node.project_id });
     } else {
       // reopen if it was marked done
-      await run("UPDATE projects SET status = 'active' WHERE id = ? AND status = 'done' AND workspace_id = ?", node.project_id, wsId);
+      await run("UPDATE projects SET status = 'active', completed_at = NULL WHERE id = ? AND status = 'done' AND workspace_id = ?", node.project_id, wsId);
     }
   }
   const s = await computeStreak(wsId);

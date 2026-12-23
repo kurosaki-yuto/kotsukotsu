@@ -544,7 +544,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <div className="fixed inset-0 z-40" onClick={() => setMobileMenuOpen(false)} aria-hidden />
               <div
                 role="menu"
-                className="absolute right-1 bottom-14 z-50 w-44 card overflow-hidden py-1"
+                className="absolute right-1 bottom-14 z-50 min-w-44 w-max max-w-[calc(100vw-16px)] card overflow-hidden py-1"
                 style={{ boxShadow: "var(--shadow-pop)" }}
               >
                 <button
