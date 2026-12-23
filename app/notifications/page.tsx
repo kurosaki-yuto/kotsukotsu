@@ -14,6 +14,7 @@ const KIND_DOT: Record<string, string> = {
   goal: "#1d3b9e",
   streak: "#f59e0b",
   addy: "#6d5ae6",
+  lead: "#d63638",
 };
 
 function dotColor(kind: string): string {
@@ -194,6 +195,21 @@ export default function NotificationsPage() {
     }
     void reload();
   }, [reload]);
+
+  // スマホの通知から開いたとき (?id=)、その1件を最初から開いておく
+  const wantedRef = useRef<string | null>(null);
+  useEffect(() => {
+    wantedRef.current = new URLSearchParams(window.location.search).get("id");
+  }, []);
+  useEffect(() => {
+    const n = wantedRef.current && items.find((x) => x.id === wantedRef.current);
+    if (!n) return;
+    wantedRef.current = null;
+    void onSelect(n);
+  }, [items, onSelect]);
+
+  // 資料DL・問い合わせの通知 (kind = lead) は、本文の「電話: 」の番号をそのまま押せるボタンにする
+  const leadTel = selected?.kind === "lead" ? (/^電話: (0\d{9,10})$/m.exec(selected.body ?? "")?.[1] ?? null) : null;
 
   const empty = sorted.length === 0;
 
@@ -435,6 +451,11 @@ export default function NotificationsPage() {
                 >
                   {selected.title}
                 </h1>
+                {leadTel && (
+                  <a href={`tel:${leadTel}`} className="btn-dark mt-4 flex items-center justify-center w-full md:w-auto md:inline-flex" style={{ minHeight: 52, fontSize: 17 }}>
+                    {leadTel} に電話する
+                  </a>
+                )}
                 {selected.body && (
                   <p
                     className="mt-4 whitespace-pre-wrap cjk"
