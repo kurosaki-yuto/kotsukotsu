@@ -24,6 +24,7 @@ import { z } from "zod";
 import { rateLimited, rateLimitExceeded, claimOnce, shortHash } from "../../app/lib/server/ratelimitCore";
 // claude.ai がキー無しURLで繋ぎに来た時の OAuth (動的クライアント登録) 経路。
 import { handleOAuth, isOAuthPath, wwwAuthenticate } from "./oauth";
+import { handleBoardGoals } from "./board";
 
 import { goalsTools } from "./tools/goals";
 import { todayTools } from "./tools/today";
@@ -290,6 +291,9 @@ export default {
     if (url.pathname === "/health") {
       return jsonResponse({ ok: true });
     }
+
+    // 顧客管理の「AIで作る」ボタンが目標を読む口 (service binding 経由・src/board.ts)
+    if (url.pathname === "/internal/board-goals") return await handleBoardGoals(request, env);
 
     // OAuth discovery / 動的クライアント登録 / 認可 / トークン (src/oauth.ts)
     // ChatGPT のプラグイン申請のドメイン確認。申請画面で出た値を `wrangler secret put OPENAI_APPS_CHALLENGE` で入れる
