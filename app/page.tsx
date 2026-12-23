@@ -20,7 +20,7 @@ import {
 } from "./lib/addness";
 import type { Goal } from "./lib/db";
 import { useAutoRefresh } from "./lib/useAutoRefresh";
-import { asFull, clearBoardCache, needsFullFetch, getBoardCache, getBoardView, mergeRecent, patchBoardGoal, saveBoardView, setBoardCache, type Board } from "./lib/boardCache";
+import { asFull, boardGeneration, expireBoard, clearBoardCache, needsFullFetch, getBoardCache, getBoardView, mergeRecent, patchBoardGoal, saveBoardView, setBoardCache, type Board } from "./lib/boardCache";
 import { useRowFx } from "./lib/useRowFx";
 import BoardSummary from "./components/BoardSummary";
 import WelcomeSetup from "./components/WelcomeSetup";
@@ -127,19 +127,25 @@ export default function TasksPage() {
     const b = getBoardCache();
     if (!b) return;
     s.busy = true;
+    // 別のタブで会社や利用者が切り替わっていたら、前の一覧と混ぜずに丸ごと開き直す
+    const switched = (d: { view: string } | null) => {
+      if (!d || !b.view || d.view === b.view) return false;
+      clearBoardCache(); window.location.reload(); return true;
+    };
     const edits = s.edits;
+    const gen = boardGeneration();
     const needFull = full || needsFullFetch(b);
     try {
       const mineP = b.mine ? getMyTasks().then((ts) => ts.map((t) => t.id)) : Promise.resolve(null);
       mineP.catch(() => {});
       let next: Pick<Board, "all" | "members" | "hash" | "fullAt"> | null = null;
       if (needFull) {
-        const [all, members] = await Promise.all([listGoals({ context: true }), listGoalMembersAll()]);
+        const [d, all, members] = await Promise.all([getBoardDelta(b.hash), listGoals({ context: true }), listGoalMembersAll()]);
+        if (switched(d)) return;
         next = asFull(all, members);
       } else {
         const d = await getBoardDelta(b.hash);
-        // 別のタブで会社や利用者が切り替わっていた。前の一覧と混ぜずに、丸ごと開き直す
-        if (d && b.view && d.view !== b.view) { clearBoardCache(); window.location.reload(); return; }
+        if (switched(d)) return;
         if (d) next = { all: mergeRecent(b.all, d.goals), members: { ...b.members, ...Object.fromEntries(d.goals.map((g) => [g.id, d.members[g.id] ?? []])) }, hash: d.hash, fullAt: b.fullAt };
       }
       if (next) {
@@ -147,8 +153,10 @@ export default function TasksPage() {
         if (s.edits !== edits || s.writing > 0) { s.again = { full: needFull || !!s.again?.full }; }
         else {
           // 待っている間にログアウトしていたら入れない
-          if (!getBoardCache()) return;
-          setBoardCache({ ...b, ...next, mine });
+          const now = getBoardCache();
+          if (!now || gen !== boardGeneration()) return;
+          // 差分を待つ間に「次は全件」の印が付いていたら消さない
+          setBoardCache({ ...b, ...next, fullAt: needFull ? next.fullAt : now.fullAt, mine });
           showBoard();
         }
       } else if (getBoardCache() !== shown.current) showBoard(); // 離れている間に、前の画面の書き込みが控えだけ進めていた
@@ -166,6 +174,7 @@ export default function TasksPage() {
     finally { s.edits += 1; s.writing -= 1; }
     const needFull = full || !!s.again?.full;
     s.again = null;
+    if (needFull) expireBoard(); // 通信切れで取り直しも失敗したとき、次も全件にする
     await refresh(needFull);
   };
 

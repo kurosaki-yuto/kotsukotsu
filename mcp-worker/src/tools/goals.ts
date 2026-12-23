@@ -278,8 +278,9 @@ export const goalsTools: Record<string, ToolDef> = {
       }
       // 終わった日時も残す。無いと「今日終えた」と一覧の取り直しに出てこない
       if (args.status === "done") {
-        fields.push("completed_at = COALESCE(completed_at, ?)");
-        binds.push(nowIso());
+        // 未完了に戻したときの古い日時が残っていることがあるので、完了のままのときだけ元の日時を使う
+        fields.push("completed_at = CASE WHEN status = 'done' THEN COALESCE(completed_at, ?) ELSE ? END");
+        binds.push(nowIso(), nowIso());
       } else if (args.status === "active") {
         fields.push("completed_at = NULL");
       }

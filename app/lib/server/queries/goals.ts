@@ -237,7 +237,7 @@ export async function cascadeGoalDone(id: string, wsId: string) {
        UNION
        SELECT p.id FROM sub CROSS JOIN projects p ON p.parent_goal_id = sub.id WHERE p.workspace_id = ?2
      )
-     UPDATE projects SET status = 'done', completed_at = COALESCE(completed_at, ?3)
+     UPDATE projects SET status = 'done', completed_at = ?3
       WHERE workspace_id = ?2 AND status = 'active' AND id IN (SELECT id FROM sub)`,
     id, wsId, nowIso()
   );
