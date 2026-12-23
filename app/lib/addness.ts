@@ -357,6 +357,11 @@ export async function listGoalMembersAll(): Promise<Record<string, GoalMember[]>
   const path = "/api/goal-members/batch?all=1";
   return (await takePrefetched(path, () => api(path))) as Record<string, GoalMember[]>;
 }
+// 開いているトップの取り直し。中身が前と同じなら null
+export type BoardDelta = { hash: string; goals: Goal[]; members: Record<string, GoalMember[]> };
+export async function getBoardDelta(known: string | null): Promise<BoardDelta | null> {
+  return (await api(`/api/board${known ? `?known=${known}` : ""}`)) as BoardDelta | null;
+}
 export async function assignGoalMember(goalId: string, memberId: string, canEdit = false): Promise<void> {
   await api(`/api/goals/${goalId}/members`, { method: "POST", body: JSON.stringify({ memberId, canEdit }) });
 }
@@ -462,6 +467,19 @@ export async function getGoalBundle(id: string): Promise<GoalBundle> {
   const b = (await api(`/api/goals/${id}/bundle`)) as GoalBundle;
   bundleCache.set(id, b);
   return b;
+}
+// 画面を開くとき用。押す直前に始まった先読みがあれば、それを待つ (同じものを2回取りに行かない)
+export function openGoalBundle(id: string): Promise<GoalBundle> {
+  return bundleInflight.get(id) ?? getGoalBundle(id);
+}
+export function clearBundleCache(): void { bundleCache.clear(); }
+/** 押した瞬間の先読み (指が離れて画面が変わるまでの間も使う) */
+export function warmGoalBundle(id: string): void {
+  if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = null; }
+  if (bundleCache.has(id) || bundleInflight.has(id)) return;
+  const p = getGoalBundle(id).finally(() => bundleInflight.delete(id));
+  bundleInflight.set(id, p);
+  p.catch(() => {});
 }
 /**
  * Fire-and-forget warmup (e.g. on hover) so the next click paints instantly.

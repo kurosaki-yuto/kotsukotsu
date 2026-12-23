@@ -2,7 +2,7 @@
 
 // タスク画面の 1 行 (ドラッグ・折りたたみ・開始・完了・サブ追加・削除)。app/page.tsx から切り出し。
 import { useState } from "react";
-import type { GoalMember } from "../../lib/addness";
+import { prefetchGoalBundle, warmGoalBundle, type GoalMember } from "../../lib/addness";
 import { Avatar } from "../Assignees";
 import { InProgressBadge, StartButton, TaskCheck } from "../InProgress";
 import { LINE, NAVY, pickHolder, type ItemNode, type DropPos, type DropHint, type ChildStats } from "./tree";
@@ -244,6 +244,7 @@ export function ItemRow({
           background: hint === "inside" ? "var(--accent-soft)" : undefined,
           borderRadius: hint === "inside" ? 8 : done ? 8 : undefined,
         }}
+        onMouseEnter={isContext ? undefined : () => prefetchGoalBundle(node.id)}
         draggable={editable}
         onDragStart={(e) => {
           if (!editable) return;
@@ -357,6 +358,7 @@ export function ItemRow({
         ) : (
           <button
             type="button"
+            onPointerDown={() => warmGoalBundle(node.id)}
             onClick={() => onOpen(node.id)}
             className={`min-w-0 basis-[10rem] grow md:grow-0 md:basis-auto break-words text-left text-[14px] cjk hover:underline ${
               done ? "done-label" : "text-[var(--foreground)]"

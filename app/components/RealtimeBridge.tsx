@@ -38,7 +38,8 @@ export default function RealtimeBridge({ workspaceId }: { workspaceId: string })
         return;
       }
       wsRef.current = ws;
-      ws.onmessage = () => window.dispatchEvent(new Event("kotsukotsu:changed"));
+      // 45秒ごとの生存確認の返事 ("pong") は変更の知らせではない
+      ws.onmessage = (e) => { if (e.data !== "pong") window.dispatchEvent(new Event("kotsukotsu:changed")); };
       ws.onopen = () => {
         ping = setInterval(() => { try { ws.send("ping"); } catch { /* ignore */ } }, 45000);
       };

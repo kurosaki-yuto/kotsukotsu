@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   // 管理者は全部、それ以外は見える範囲 (招待の範囲か担当) の下だけ。上の親は名前も返さない
   const roots = await viewRoots(ctx);
   if (params.get("top")) return json(await listTopGoals(ctx.workspaceId, roots));
-  const rows = (await listGoals(ctx.workspaceId, roots, params.get("active") === "1")) as { id: string }[];
+  const rows = (await listGoals(ctx.workspaceId, roots, params.get("active") === "1" ? "active" : "all")) as { id: string }[];
   // context=1 (トップのツリーだけ): 見える根の上の親を名前だけ・閲覧のみで足す。何に紐づくかを見せる用
   if (roots !== null && params.get("context") === "1") {
     const have = new Set(rows.map((r) => r.id));

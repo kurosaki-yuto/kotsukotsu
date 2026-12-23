@@ -1,5 +1,5 @@
 import "server-only";
-import { listGoals, type GoalScope } from "./goals";
+import { listGoals, goalStatusClause, type GoalListMode, type GoalScope } from "./goals";
 import { createNotification } from "./notifications";
 import { all, first, run, uid } from "../db";
 
@@ -29,24 +29,39 @@ const MEMBER_COLS_SQL = `gm.goal_id, m.id, m.name, m.email,
          m.is_you, gm.can_edit`;
 // Every assignment on a non-archived goal of the workspace in ONE query (the
 // tree used to fetch these in 40〜50 sequential chunks of 50 ids).
-export async function listGoalMembersAll(wsId: string, scope: GoalScope = null): Promise<Record<string, Omit<MemberRow, "goal_id">[]>> {
+export async function listGoalMembersAll(wsId: string, scope: GoalScope = null, mode: GoalListMode = "all"): Promise<Record<string, Omit<MemberRow, "goal_id">[]>> {
   const rows = await all<MemberRow>(
     `SELECT ${MEMBER_COLS_SQL}
        FROM goal_members gm
        JOIN members m ON m.id = gm.member_id
        JOIN projects p ON p.id = gm.goal_id
-      WHERE p.workspace_id = ? AND p.status != 'archived' AND m.workspace_id = ?
+      WHERE p.workspace_id = ? AND ${goalStatusClause(mode, "p.")} AND m.workspace_id = ?
       ORDER BY gm.assigned_at ASC`,
     wsId, wsId
   );
   let allowed: Set<string> | null = null;
-  if (scope !== null) allowed = new Set(((await listGoals(wsId, scope)) as { id: string }[]).map((g) => g.id));
+  if (scope !== null) allowed = new Set(((await listGoals(wsId, scope, mode)) as { id: string }[]).map((g) => g.id));
   const result: Record<string, Omit<MemberRow, "goal_id">[]> = {};
   for (const r of rows) {
     if (allowed && !allowed.has(r.goal_id)) continue;
     const { goal_id, ...m } = r;
     (result[goal_id] ??= []).push(m);
   }
+  return result;
+}
+// 1つのゴールの直下の子ぜんぶの担当 (タスク画面用。子の id を先に知らなくても引ける)
+export async function listChildMembers(parentId: string, wsId: string): Promise<Record<string, Omit<MemberRow, "goal_id">[]>> {
+  const rows = await all<MemberRow>(
+    `SELECT ${MEMBER_COLS_SQL}
+       FROM projects p
+       CROSS JOIN goal_members gm ON gm.goal_id = p.id
+       JOIN members m ON m.id = gm.member_id
+      WHERE p.parent_goal_id = ? AND p.workspace_id = ? AND p.status != 'archived' AND m.workspace_id = ?
+      ORDER BY gm.assigned_at ASC`,
+    parentId, wsId, wsId
+  );
+  const result: Record<string, Omit<MemberRow, "goal_id">[]> = {};
+  for (const r of rows) { const { goal_id, ...m } = r; (result[goal_id] ??= []).push(m); }
   return result;
 }
 export async function listGoalMembersBatch(goalIds: string[], wsId: string): Promise<Record<string, Omit<MemberRow, "goal_id">[]>> {

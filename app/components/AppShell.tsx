@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSelectedLayoutSegments } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { unreadCount, listGoals, getMe, invalidateMe, prefetchHome, getMyProfile, updateMyAvatar, listWorkspaces, createWorkspace, switchWorkspace, createInvite, UNREAD_CHANGED_EVENT, type MyProfile, type Workspace } from "../lib/addness";
+import { unreadCount, listGoals, getMe, invalidateMe, clearBundleCache, prefetchHome, getMyProfile, updateMyAvatar, listWorkspaces, createWorkspace, switchWorkspace, createInvite, UNREAD_CHANGED_EVENT, type MyProfile, type Workspace } from "../lib/addness";
 import { type Goal } from "../lib/db";
+import { clearBoardCache, getBoardView } from "../lib/boardCache";
 import RealtimeBridge from "./RealtimeBridge";
 import LoadFailureBanner from "./LoadFailureBanner";
 
@@ -80,7 +81,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // <main> is a shared layout element that persists across route changes —
   // without this, opening a new goal keeps whatever scroll position the
   // previous page was left at instead of starting at the top.
-  useEffect(() => { mainRef.current?.scrollTo(0, 0); }, [pathname]);
+  // タスクの一覧へ戻ったときだけは、離れたときの位置に戻す
+  useEffect(() => { mainRef.current?.scrollTo(0, pathname === "/" ? getBoardView()?.scroll ?? 0 : 0); }, [pathname]);
   const [unread, setUnread] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -296,6 +298,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           setAuthed(true);
         } else {
           setAuthed(false);
+          clearBoardCache();
+          clearBundleCache();
           router.replace("/login");
         }
       } catch {
@@ -357,6 +361,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     } catch {
       /* ignore network errors — clear client state regardless */
     }
+    clearBoardCache();
+    clearBundleCache();
     setMenuOpen(false);
     setMobileMenuOpen(false);
     router.push("/login");

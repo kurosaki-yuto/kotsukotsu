@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { getGoal, updateGoal, archiveGoal, createResource, getMe, listMembers, createChild, toggleItemDone, setItemStarted, getGoalBundle, cachedGoalBundle, prefetchGoalBundle, createTemplateFromGoal, uploadFile, UPLOAD_LIMIT_BYTES, type GoalBundle, type TaskStep } from "../../lib/addness";
+import { getGoal, updateGoal, archiveGoal, createResource, getMe, listMembers, createChild, toggleItemDone, setItemStarted, getGoalBundle, openGoalBundle, cachedGoalBundle, prefetchGoalBundle, createTemplateFromGoal, uploadFile, UPLOAD_LIMIT_BYTES, type GoalBundle, type TaskStep } from "../../lib/addness";
 import type { Goal, Resource, Member, ChatMessage } from "../../lib/db";
 import type { Me, GoalMember } from "../../lib/addness";
 import AgentLaunch from "../../components/AgentLaunch";
@@ -84,6 +84,17 @@ export default function GoalDetail() {
   const refreshBundle = useCallback(async () => {
     try { applyBundle(await getGoalBundle(id)); } catch { /* tolerate */ }
   }, [id, applyBundle]);
+  // 自動の取り直し。前と同じ中身なら描き直さない (保存に失敗した表示が残らないよう、1分に1回は入れ直す)
+  const lastAuto = useRef({ text: "", at: 0 });
+  const autoRefresh = useCallback(async () => {
+    try {
+      const b = await getGoalBundle(id);
+      const text = JSON.stringify(b);
+      if (text === lastAuto.current.text && Date.now() - lastAuto.current.at < 60000) return;
+      lastAuto.current = { text, at: Date.now() };
+      applyBundle(b);
+    } catch { /* tolerate */ }
+  }, [id, applyBundle]);
 
   const loadResources = refreshBundle;
   const [bulkOpen, setBulkOpen] = useState<{ open: boolean; token: number }>({ open: false, token: 0 });
@@ -145,7 +156,7 @@ export default function GoalDetail() {
     if (cached) applyBundle(cached, { withTitle: true });
     (async () => {
       try {
-        const b = await getGoalBundle(id);
+        const b = await openGoalBundle(id);
         if (!alive) return;
         suppressNextCommentScrollRef.current = true;
         applyBundle(b, { withTitle: !cached });
@@ -168,8 +179,7 @@ export default function GoalDetail() {
 
   // keep this goal fresh (children/comments/resources/status) on focus + interval.
   // does NOT touch the title field so an in-progress rename isn't clobbered.
-  const reloadAll = refreshBundle;
-  useAutoRefresh(reloadAll);
+  useAutoRefresh(autoRefresh);
 
   const saveTitle = useCallback(async () => {
     if (!goal) return;

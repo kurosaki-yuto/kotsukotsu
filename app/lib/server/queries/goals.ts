@@ -10,8 +10,14 @@ import { visibility } from "./attention";
 // (招待の範囲 1 つ、または担当 goal_members の複数。workspace.ts viewRoots)。[] は何も返さない。
 export type GoalScope = string | string[] | null;
 export const scopeRoots = (scope: GoalScope): string[] | null => (scope === null ? null : Array.isArray(scope) ? scope : [scope]);
-export async function listGoals(wsId: string, scope: GoalScope = null, activeOnly = false) {
-  const statusClause = activeOnly ? "status NOT IN ('archived', 'done')" : "status != 'archived'";
+// "recent" = 未完了 + この1日で完了したもの。一覧の取り直し (/api/board) 用。完了は全体の9割あるので毎回は返さない
+export type GoalListMode = "all" | "active" | "recent";
+export const goalStatusClause = (mode: GoalListMode, t = ""): string =>
+  mode === "active" ? `${t}status NOT IN ('archived', 'done')`
+  : mode === "recent" ? `(${t}status NOT IN ('archived', 'done') OR (${t}status = 'done' AND ${t}completed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')))`
+  : `${t}status != 'archived'`;
+export async function listGoals(wsId: string, scope: GoalScope = null, mode: GoalListMode = "all") {
+  const statusClause = goalStatusClause(mode);
   const roots = scopeRoots(scope);
   if (roots === null) {
     return all(`SELECT id, name, order_idx, created_at, emoji, deadline, owner, status, archived_at, parent_goal_id, created_by, workspace_id, started_at, started_by_name, started_via FROM projects WHERE ${statusClause} AND workspace_id = ? ORDER BY order_idx ASC, created_at ASC`, wsId);
@@ -196,17 +202,17 @@ export async function createChild(parentId: string, name: string, wsId: string, 
   return getGoal(id, wsId);
 }
 export async function getAncestors(id: string, wsId: string) {
-  const out: { id: string; name: string }[] = [];
-  let cur: string | null = id;
-  let guard = 0;
-  while (cur && guard++ < 30) {
-    const r: { id: string; name: string; parent_goal_id: string | null } | null =
-      await first("SELECT id, name, parent_goal_id FROM projects WHERE id = ? AND workspace_id = ?", cur, wsId);
-    if (!r) break;
-    out.unshift({ id: r.id, name: r.name });
-    cur = r.parent_goal_id;
-  }
-  return out; // [root ... self]
+  // 1段ずつ引くと階層の深さだけ D1 を往復するので、1回で全部引く
+  return all<{ id: string; name: string }>(
+    `WITH RECURSIVE up(id, name, parent_goal_id, depth) AS (
+       SELECT id, name, parent_goal_id, 0 FROM projects WHERE id = ?1 AND workspace_id = ?2
+       UNION ALL
+       SELECT p.id, p.name, p.parent_goal_id, up.depth + 1 FROM up JOIN projects p ON p.id = up.parent_goal_id
+        WHERE p.workspace_id = ?2 AND up.depth < 29
+     )
+     SELECT id, name FROM up ORDER BY depth DESC`,
+    id, wsId
+  ); // [root ... self]
 }
 export async function itemProgress(id: string, wsId: string) {
   const rows = await all<{ status: string }>("SELECT status FROM projects WHERE parent_goal_id = ? AND status != 'archived' AND workspace_id = ?", id, wsId);

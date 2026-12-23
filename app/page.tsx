@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -9,10 +9,10 @@ import {
   createChild,
   archiveGoal,
   moveGoal,
-  listGoalMembersBatch,
   listGoalMembersAll,
   getMe,
   getMyTasks,
+  getBoardDelta,
   toggleItemDone,
   setItemStarted,
   type GoalMember,
@@ -20,19 +20,33 @@ import {
 } from "./lib/addness";
 import type { Goal } from "./lib/db";
 import { useAutoRefresh } from "./lib/useAutoRefresh";
+import { asFull, needsFullFetch, getBoardCache, getBoardView, mergeRecent, patchBoardGoal, saveBoardView, setBoardCache, type Board } from "./lib/boardCache";
 import { useRowFx } from "./lib/useRowFx";
 import BoardSummary from "./components/BoardSummary";
 import WelcomeSetup from "./components/WelcomeSetup";
 import { ItemRow } from "./components/tasks/ItemRow";
 import { daysUntil, useIndent, countChildren, buildItemTree, pruneToAssigned, type DropPos, type DropHint } from "./components/tasks/tree";
 
-let loadBusy = false;
-let loadAt = 0;
+// 見える範囲の上の親 (context) は名前だけ・閲覧のみ。招待の範囲で全体表示の人でも触れないようにする
+function splitContext(visible: Goal[], operableIn: Set<string> | null): { visible: Goal[]; operable: Set<string> | null } {
+  const ctxIds = new Set(visible.filter((it) => it.context).map((it) => it.id));
+  if (ctxIds.size === 0) return { visible, operable: operableIn };
+  return { visible, operable: new Set((operableIn ? [...operableIn] : visible.map((it) => it.id)).filter((id) => !ctxIds.has(id))) };
+}
+
+// 控え (全件) から、この人に見せるツリーを作る
+const boardView = (b: Board): { visible: Goal[]; operable: Set<string> | null } =>
+  b.mine ? pruneToAssigned(b.all, new Set(b.mine)) : { visible: b.all, operable: null };
 
 export default function TasksPage() {
   const router = useRouter();
+  // 前に開いた一覧の控え。あれば「読み込み中…」を挟まずそのまま出す
+  const [saved] = useState(() => {
+    const b = getBoardCache();
+    return b ? { b, v: getBoardView(), ...splitContext(boardView(b).visible, boardView(b).operable) } : null;
+  });
   const indent = useIndent();
-  const [admin, setAdmin] = useState<boolean | null>(null);
+  const [admin, setAdmin] = useState<boolean | null>(saved ? saved.b.admin : null);
   // 新規登録の直後 (/?welcome=1。login/page.tsx が付ける) に「はじめの設定（おすすめ）」を出す。
   // ゴールがまだ無い管理者には、空の画面の中に同じものを出す
   const [welcome, setWelcome] = useState(false);
@@ -43,18 +57,18 @@ export default function TasksPage() {
     u.searchParams.delete("welcome");
     window.history.replaceState(null, "", u.pathname + u.search + u.hash);
   };
-  const [myEmail, setMyEmail] = useState<string | null>(null);
-  const [scoped, setScoped] = useState(false); // task-scoped member: sees their subtree
-  const [items, setItems] = useState<Goal[]>([]);
-  const [members, setMembers] = useState<Record<string, GoalMember[]>>({});
-  const [loading, setLoading] = useState(true);
+  const [myEmail, setMyEmail] = useState<string | null>(saved?.b.email ?? null);
+  const [scoped, setScoped] = useState(saved?.b.scoped ?? false); // task-scoped member: sees their subtree
+  const [items, setItems] = useState<Goal[]>(saved?.visible ?? []);
+  const [members, setMembers] = useState<Record<string, GoalMember[]>>(saved?.b.members ?? {});
+  const [loading, setLoading] = useState(!saved);
   const [creating, setCreating] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [operableIds, setOperableIds] = useState<Set<string> | null>(null); // null = full editor view
+  const [collapsed, setCollapsed] = useState<Set<string>>(saved?.v?.collapsed ?? new Set());
+  const [operableIds, setOperableIds] = useState<Set<string> | null>(saved?.operable ?? null); // null = full editor view
   const [dragId, setDragId] = useState<string | null>(null); // row being dragged
   const [dropHint, setDropHint] = useState<DropHint>(null); // active drop indicator
-  const seededCollapse = useRef<"none" | "active" | "full">("none");
+  const seededCollapse = useRef<"none" | "active" | "full">(saved?.v ? "full" : "none");
   const toggleCollapse = (id: string) =>
     setCollapsed((prev) => {
       const n = new Set(prev);
@@ -71,12 +85,7 @@ export default function TasksPage() {
   // only the done parents are added to the collapsed set, so rows the viewer
   // already opened in the meantime stay open.
   const applyView = (visible: Goal[], operableIn: Set<string> | null, activeOnly = false) => {
-    // 見える範囲の上の親 (context) は名前だけ・閲覧のみ。招待の範囲で全体表示の人でも触れないようにする
-    let operable = operableIn;
-    const ctxIds = new Set(visible.filter((it) => it.context).map((it) => it.id));
-    if (ctxIds.size > 0) {
-      operable = new Set((operableIn ? [...operableIn] : visible.map((it) => it.id)).filter((id) => !ctxIds.has(id)));
-    }
+    const { operable } = splitContext(visible, operableIn);
     setItems(visible);
     setOperableIds(operable);
     if (seededCollapse.current === "full" || visible.length === 0) return;
@@ -99,35 +108,65 @@ export default function TasksPage() {
     seededCollapse.current = activeOnly ? "active" : "full";
   };
 
-  const load = async () => {
-    // focus + visibilitychange + realtime ping can all fire within the same second
-    // (each was a full /api/goals + assignee batch). Coalesce: skip while one is
-    // in flight and enforce a short minimum gap.
-    if (loadBusy || Date.now() - loadAt < 3000) return;
-    loadBusy = true;
-    try { await loadOnce(); } finally { loadBusy = false; loadAt = Date.now(); }
+  const showBoard = () => {
+    const b = getBoardCache();
+    if (!b) return;
+    const v = boardView(b);
+    applyView(v.visible, v.operable);
+    setMembers(b.members);
   };
-  const loadOnce = async () => {
-    const membersP = (admin || scoped) ? listGoalMembersAll().catch(() => ({}) as Record<string, GoalMember[]>) : null;
-    const all = await listGoals({ context: true }).catch(() => [] as Goal[]);
-    // admins / scoped editors see the full tree; plain members see only their
-    // assigned items + the chain showing what those connect to.
-    let visible = all;
-    let operable: Set<string> | null = null;
-    if (admin === false && !scoped) {
-      const mine = await getMyTasks().catch(() => [] as MyTask[]);
-      const pruned = pruneToAssigned(all, new Set(mine.map((t) => t.id)));
-      visible = pruned.visible;
-      operable = pruned.operable;
-    }
-    applyView(visible, operable);
-    // fetch assignees for every visible item in one batched request
-    const byGoal = await (membersP ?? listGoalMembersBatch(visible.map((it) => it.id))).catch(() => ({}) as Record<string, GoalMember[]>);
-    setMembers(byGoal);
+
+  // 取り直し。ふだんは変わりやすい分 (未完了 + この1日の完了) だけを取って手元に重ねる。
+  // 走っている間に来た分は、終わってからもう1回。画面で押した結果より古い返事は捨てる。
+  const sync = useRef({ busy: false, again: null as null | { full: boolean }, edits: 0, writing: 0 });
+  const refresh = async (full = false): Promise<void> => {
+    const s = sync.current;
+    if (s.busy) { s.again = { full: full || !!s.again?.full }; return; }
+    const b = getBoardCache();
+    if (!b) return;
+    s.busy = true;
+    const edits = s.edits;
+    const needFull = full || needsFullFetch(b);
+    try {
+      const mineP = b.mine ? getMyTasks().then((ts) => ts.map((t) => t.id)) : Promise.resolve(null);
+      mineP.catch(() => {});
+      let next: Pick<Board, "all" | "members" | "hash" | "fullAt"> | null = null;
+      if (needFull) {
+        const [all, members] = await Promise.all([listGoals({ context: true }), listGoalMembersAll()]);
+        next = asFull(all, members);
+      } else {
+        const d = await getBoardDelta(b.hash);
+        if (d) next = { all: mergeRecent(b.all, d.goals), members: { ...b.members, ...Object.fromEntries(d.goals.map((g) => [g.id, d.members[g.id] ?? []])) }, hash: d.hash, fullAt: b.fullAt };
+      }
+      if (next) {
+        const mine = await mineP;
+        if (s.edits !== edits || s.writing > 0) { s.again = { full: needFull || !!s.again?.full }; }
+        else {
+          // 待っている間にログアウトしていたら入れない
+          if (!getBoardCache()) return;
+          setBoardCache({ ...b, ...next, mine });
+          showBoard();
+        }
+      }
+    } catch { /* 前の表示を残す。失敗は api() が上部のバナーで知らせる */ }
+    finally { s.busy = false; }
+    if (s.again && s.writing === 0) { const again = s.again; s.again = null; await refresh(again.full); }
+  };
+  // 押した結果をすぐ一覧に出し、書き終えてから取り直す
+  const edit = async (id: string | null, patch: Partial<Goal> | null, write: () => Promise<unknown>, full = false) => {
+    const s = sync.current;
+    s.edits += 1; s.writing += 1;
+    if (id) { patchBoardGoal(id, patch); showBoard(); }
+    try { await write(); } catch { /* tolerate — 取り直しで本当の状態に戻る */ }
+    finally { s.edits += 1; s.writing -= 1; }
+    s.again = null;
+    await refresh(full);
   };
 
   useEffect(() => {
     let alive = true;
+    // 控えから出したときは、変わった分だけ裏で取り直す
+    if (saved) { void refresh(); return; }
     (async () => {
       try {
         setLoading(true);
@@ -137,7 +176,7 @@ export default function TasksPage() {
         // 先に取って描き、完了込みの全体は裏で追いかけて差し替える。
         const activeP = listGoals({ activeOnly: true, context: true }).catch(() => null);
         const goalsP = listGoals({ context: true }).catch(() => null);
-        const membersP = listGoalMembersAll().catch(() => ({}) as Record<string, GoalMember[]>);
+        const membersP = listGoalMembersAll().catch(() => null);
         const me = await getMe().catch(() => ({ user: null, needsBootstrap: false, scopeGoalId: null }));
         const isAdmin = me?.user?.role === "admin";
         const isScoped = !!me?.scopeGoalId;
@@ -163,7 +202,8 @@ export default function TasksPage() {
           setLoading(false);
         });
         // 全体の取得に失敗したら、先に出した未完了のツリーは消さずに残す (失敗はバナーが出る)
-        const all = (await goalsP) ?? (await activeP) ?? [];
+        const got = await goalsP;
+        const all = got ?? (await activeP) ?? [];
         if (!alive) return;
         const { visible, operable } = await view(all);
         if (!alive) return;
@@ -171,7 +211,14 @@ export default function TasksPage() {
         applyView(visible, operable);
         setLoading(false); // render the tree immediately; holder avatars stream in after
         // holder avatars — one batched request, background, non-blocking
-        membersP.then((byGoal) => { if (alive) setMembers(byGoal); }).catch(() => {});
+        const byGoal = await membersP;
+        if (!alive) return;
+        if (byGoal) setMembers(byGoal);
+        const mine = mineP ? (await mineP).map((t) => t.id) : null;
+        // 取れなかったものがあれば、次の取り直しで全件を取る (fullAt = 0)
+        setBoardCache({ admin: isAdmin, scoped: isScoped, email: me?.user?.email ?? null, all, mine, members: byGoal ?? {}, hash: null, fullAt: got && byGoal ? Date.now() : 0 });
+        // 読み込み中に押された分は、古い返事で戻っているかもしれないので取り直す
+        if (sync.current.edits > 0) void refresh();
       } catch {
         /* env not set yet / network — stay tolerant */
       } finally {
@@ -181,21 +228,31 @@ export default function TasksPage() {
     return () => {
       alive = false;
     };
+    // 開いたときに1回だけ
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 戻ってきたときに同じ所から見られるよう、この画面が外れる瞬間の位置を覚えておく。
+  // useLayoutEffect の片付けは中身が消える前に走るので、まだ元の位置が読める。戻すのは AppShell
+  useLayoutEffect(() => () => {
+    const main = document.querySelector("main");
+    if (main) saveBoardView({ scroll: main.scrollTop });
   }, []);
 
   // keep the tree fresh (other devices / AI via MCP) on focus + interval
-  useAutoRefresh(() => { void load(); }, { enabled: admin !== null });
+  useAutoRefresh(() => { void refresh(); }, { enabled: admin !== null });
 
   const stats = useMemo(() => countChildren(items), [items]);
 
   // 完了を出しているタスクの id。行ごとに持つので、見たいところだけ開ける。
-  const [doneShown, setDoneShown] = useState<Set<string>>(new Set());
+  const [doneShown, setDoneShown] = useState<Set<string>>(saved?.v?.doneShown ?? new Set());
   // 完了した子を1件以上持つタスク = 「完了を表示」を出せる行
   const doneParents = useMemo(() => {
     const ids = new Set<string>();
     for (const [id, st] of stats) if (st.done > 0) ids.add(id);
     return ids;
   }, [stats]);
+  useEffect(() => { if (seededCollapse.current === "full") saveBoardView({ collapsed, doneShown }); }, [collapsed, doneShown]);
   const showDone = doneShown.size > 0; // 上のトグルの見た目 (1件でも出していれば ON)
   // 押した直後の手応え。完了にした行は取り消し線で1秒ほど見せてから消え、開始した行は一瞬光る
   // (押した行がすぐ消えると効いたのか・何を消したのかが分からない。11/3 黒崎)
@@ -219,7 +276,7 @@ export default function TasksPage() {
     });
   };
   // 前回「全部表示」で終えていたら、読み込み後にその状態へ戻す
-  const restoredDone = useRef(false);
+  const restoredDone = useRef(!!saved?.v);
   useEffect(() => {
     if (restoredDone.current || doneParents.size === 0) return;
     restoredDone.current = true;
@@ -288,48 +345,28 @@ export default function TasksPage() {
       const child = await createChild(parentId);
       router.push(`/goals/${child.id}`);
     } catch {
-      await load().catch(() => {});
+      await refresh();
     }
   };
 
   const handleArchive = async (id: string) => {
     if (!window.confirm("このタスクを削除しますか?")) return;
-    try {
-      await archiveGoal(id);
-    } catch {
-      /* tolerate */
-    }
-    await load().catch(() => {});
+    await edit(null, null, () => archiveGoal(id), true);
   };
 
   const handleToggleDone = async (id: string, done: boolean) => {
     markDone(id, done);
-    try {
-      await toggleItemDone(id, done);
-    } catch {
-      /* tolerate */
-    }
-    await load().catch(() => {});
+    await edit(id, { status: done ? "done" : "active" }, () => toggleItemDone(id, done));
   };
 
   const handleStart = async (id: string, started: boolean) => {
     markStarted(id, started);
-    try {
-      await setItemStarted(id, started);
-    } catch {
-      /* tolerate */
-    }
-    // 押した結果はすぐ見せる。load() は3秒以内の読み直しを間引くので、開始→停止と続けて押すと2回目が画面に出ない
-    await loadOnce().catch(() => {});
+    // 停止は待たずに消す。開始の印は「誰が」が要るので、書き終えてから出す
+    await edit(started ? null : id, { started_at: null }, () => setItemStarted(id, started));
   };
 
   const handleMove = async (id: string, newParentId: string | null, beforeId: string | null = null) => {
-    try {
-      await moveGoal(id, newParentId, beforeId);
-    } catch {
-      /* tolerate */
-    }
-    await load().catch(() => {});
+    await edit(null, null, () => moveGoal(id, newParentId, beforeId), true);
   };
 
   // ---- drag & drop reordering / re-parenting ----
