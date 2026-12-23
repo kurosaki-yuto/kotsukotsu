@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { validateInvite, acceptInviteAsUser } from "../lib/addness";
 import OfficialOnly from "../column/OfficialOnly";
 import { FIRST_TOUCH_KEY } from "../lib/firstTouch";
+import { clearBoardCache } from "../lib/boardCache";
 
 const feather = (
   <svg
@@ -48,6 +49,9 @@ export default function LoginPage() {
   const [inviteInvalid, setInviteInvalid] = useState(false);
   const [inviteReason, setInviteReason] = useState<string | null>(null);
   const [signedInNoJoin, setSignedInNoJoin] = useState(false);
+
+  // ここへ来た = 前の人のログインは終わっている。端末に残した前回の一覧を、次の人に見せない
+  useEffect(() => clearBoardCache(), []);
 
   // ?signup=1 — サービスページの「はじめる」から来た人は新規登録の画面で開く。
   useEffect(() => {

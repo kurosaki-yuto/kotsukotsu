@@ -2,14 +2,14 @@
 
 // ゴール詳細のタスク行の下に開く、遅延読み込みのサブタスク木。app/goals/[id]/page.tsx から切り出し。
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { openTask } from "../../lib/openTask";
 import { listChildren, listGoalMembersBatch, toggleItemDone, setItemStarted, prefetchGoalBundle, type GoalMember } from "../../lib/addness";
 import type { Goal } from "../../lib/db";
 import { InProgressBadge, TaskCheck } from "../InProgress";
 import { Assignees } from "../Assignees";
 
 // Lazy, collapsible subtask tree shown inline under a goal-page task row.
-export function SubTree({ parentId, depth, router }: { parentId: string; depth: number; router: ReturnType<typeof useRouter> }) {
+export function SubTree({ parentId, depth }: { parentId: string; depth: number }) {
   const [kids, setKids] = useState<Goal[] | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showDone, setShowDone] = useState(false);
@@ -52,11 +52,11 @@ export function SubTree({ parentId, depth, router }: { parentId: string; depth: 
             <svg viewBox="0 0 16 16" className="w-3 h-3 transition-transform" style={{ transform: isOpen ? "rotate(90deg)" : "none" }} fill="currentColor"><path d="M6 3l5 5-5 5V3z" /></svg>
           </button>
           <TaskCheck t={k} onToggle={(d) => toggleDone(k.id, d)} onStop={() => stopKid(k.id)} />
-          <button onClick={() => router.push(`/goals/${k.id}`)} className={`flex-1 min-w-0 text-left text-[14px] break-words hover:underline ${done ? "done-label" : ""}`} title={k.name}>{k.name || "無題のタスク"}</button>
+          <button onClick={() => openTask(k.id)} className={`flex-1 min-w-0 text-left text-[14px] break-words hover:underline ${done ? "done-label" : ""}`} title={k.name}>{k.name || "無題のタスク"}</button>
           <InProgressBadge t={k} wrapClass="hidden sm:inline-flex" />
           <Assignees members={kidAssignees[k.id] ?? []} size={22} max={3} />
         </div>
-        {isOpen && <ul><SubTree parentId={k.id} depth={depth + 1} router={router} /></ul>}
+        {isOpen && <ul><SubTree parentId={k.id} depth={depth + 1} /></ul>}
       </li>
     );
   };

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { openTask } from "../../lib/openTask";
 import {
   getTemplate,
   updateTemplate,
@@ -294,7 +295,7 @@ export default function TemplateDetailPage() {
     setApplyError(null);
     try {
       const r = await applyTemplate(tpl.id, { parentId, memberId, values, deadline: deadline || null });
-      router.push(`/goals/${r.goalId}`);
+      openTask(r.goalId);
     } catch (e) {
       setApplyError(e instanceof Error ? e.message : "振れませんでした");
       setApplying(false);
@@ -347,7 +348,7 @@ export default function TemplateDetailPage() {
               <span style={{ color: "var(--danger)" }}>{saveError}</span>
             ) : saving ? "保存中…" : dirty ? "保存していない変更があります" : savedAt ? "保存しました" : null}
             {tpl.source_goal_id && (
-              <Link href={`/goals/${tpl.source_goal_id}`} className="chip">元のゴール</Link>
+              <Link href={`/goals/${tpl.source_goal_id}`} onNavigate={(e) => { e.preventDefault(); openTask(tpl.source_goal_id); }} className="chip">元のゴール</Link>
             )}
             {canManage && (
               <>
@@ -506,7 +507,7 @@ export default function TemplateDetailPage() {
                         {(c.added_by || c.source_goal_id) && (
                           <div className="mt-0.5 text-[11px]" style={{ color: "var(--muted)" }}>
                             {c.added_at ? `${c.added_at.slice(0, 10)} ` : ""}{c.added_by ?? ""}
-                            {c.source_goal_id && <> · <Link href={`/goals/${c.source_goal_id}`} className="underline underline-offset-2">きっかけのタスク</Link></>}
+                            {c.source_goal_id && <> · <Link href={`/goals/${c.source_goal_id}`} onNavigate={(e) => { e.preventDefault(); openTask(c.source_goal_id); }} className="underline underline-offset-2">きっかけのタスク</Link></>}
                           </div>
                         )}
                       </div>
@@ -630,7 +631,7 @@ export default function TemplateDetailPage() {
                 <ul className="mt-2 flex flex-col divide-y" style={{ borderColor: "var(--border)" }}>
                   {tpl.goals.map((g) => (
                     <li key={g.id} className="py-2">
-                      <Link href={`/goals/${g.id}`} className="flex items-start gap-2 hover:underline">
+                      <Link href={`/goals/${g.id}`} onNavigate={(e) => { e.preventDefault(); openTask(g.id); }} className="flex items-start gap-2 hover:underline">
                         <span
                           className="mt-1 inline-block w-2 h-2 rounded-full shrink-0"
                           style={{ background: g.status === "done" ? "var(--done)" : "var(--accent)" }}
@@ -699,7 +700,7 @@ export default function TemplateDetailPage() {
                           {r.changes.slice(0, 6).map((c, k) => <li key={k} className="break-words">{c}</li>)}
                         </ul>
                       )}
-                      {r.source_goal_id && <Link href={`/goals/${r.source_goal_id}`} className="text-[11.5px] underline underline-offset-2">きっかけのタスク</Link>}
+                      {r.source_goal_id && <Link href={`/goals/${r.source_goal_id}`} onNavigate={(e) => { e.preventDefault(); openTask(r.source_goal_id); }} className="text-[11.5px] underline underline-offset-2">きっかけのタスク</Link>}
                     </li>
                   ))}
                 </ul>

@@ -1,5 +1,6 @@
 "use client";
 
+import { HOME_BOOT_PATH } from "./homeBoot";
 import { expireBoard, expireBoardIfDone } from "./boardCache";
 import {
   type Goal,
@@ -28,14 +29,14 @@ function announce(event: string, detail?: unknown) {
 }
 // 返り値は呼び手が型を付ける (各関数の as ...)。ここで any を使う
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function api(path: string, init?: RequestInit): Promise<any> {
+async function api(path: string, init?: RequestInit, started?: Promise<Response>): Promise<any> {
   let r: Response;
   try {
-    r = await fetch(path, {
+    r = await (started ?? fetch(path, {
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
       ...init,
-    });
+    }));
   } catch (e) {
     // offline / DNS / aborted — still a failure the viewer must see
     announce(FETCH_ERROR_EVENT, { path, message: e instanceof Error ? e.message : "network error" });
@@ -47,12 +48,11 @@ async function api(path: string, init?: RequestInit): Promise<any> {
     // 404 は「無い・見える範囲の外」(担当より上の目標を URL で開いた等)。画面が「見つかりません」を
     // 出すので、読み込み失敗の赤帯は出さない (2026-12-05 黒崎「直して」)
     if (r.status !== 401 && r.status !== 404) announce(FETCH_ERROR_EVENT, { path, status: r.status, message });
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: r.status });
   }
   announce(FETCH_OK_EVENT, { path });
   // tell other devices (via the realtime bridge) that we changed something
   const method = (init?.method ?? "GET").toUpperCase();
-  if (method !== "GET") prefetched.clear(); // 書いたあとに、書く前の先読みを渡さない
   if (method !== "GET" && typeof window !== "undefined") window.dispatchEvent(new Event("kotsukotsu:mutated"));
   return r.status === 204 ? null : r.json();
 }
@@ -129,25 +129,7 @@ export async function switchWorkspace(workspaceId: string): Promise<void> {
 export async function listGoals(opts?: { activeOnly?: boolean; context?: boolean }): Promise<Goal[]> {
   const q = [opts?.activeOnly ? "active=1" : "", opts?.context ? "context=1" : ""].filter(Boolean).join("&");
   const path = q ? `/api/goals?${q}` : "/api/goals";
-  return (await takePrefetched(path, () => api(path))) as Goal[];
-}
-
-// トップ画面の初回の取得を、AppShell のログイン確認と同時に始めるための受け渡し。
-// 1回取り出したら消し、10秒で捨てる。書き込みがあれば全部捨てる (api() 内)。
-const prefetched = new Map<string, { at: number; p: Promise<unknown> }>();
-function takePrefetched(path: string, fetcher: () => Promise<unknown>): Promise<unknown> {
-  const hit = prefetched.get(path);
-  prefetched.delete(path);
-  if (hit && Date.now() - hit.at < 10000) return hit.p;
-  return fetcher();
-}
-export function prefetchHome(): void {
-  const at = Date.now();
-  for (const path of ["/api/goals?active=1&context=1", "/api/goals?context=1", "/api/goal-members/batch?all=1"]) {
-    const p = api(path);
-    p.catch(() => {}); // 未ログインなら 401。使われずに捨てられるだけ
-    prefetched.set(path, { at, p });
-  }
+  return (await api(path)) as Goal[];
 }
 
 export async function getGoal(id: string): Promise<Goal | null> {
@@ -357,14 +339,30 @@ export async function listGoalMembersBatch(goalIds: string[]): Promise<Record<st
   return (await api(`/api/goal-members/batch`, { method: "POST", body: JSON.stringify({ ids: goalIds }) })) as Record<string, GoalMember[]>;
 }
 export async function listGoalMembersAll(): Promise<Record<string, GoalMember[]>> {
-  const path = "/api/goal-members/batch?all=1";
-  return (await takePrefetched(path, () => api(path))) as Record<string, GoalMember[]>;
+  return (await api("/api/goal-members/batch?all=1")) as Record<string, GoalMember[]>;
 }
 // 開いているトップの取り直し。中身が前と同じなら null
 export type BoardDelta = { view: string; hash: string; goals: Goal[]; members: Record<string, GoalMember[]> };
 export async function getBoardDelta(known: string | null): Promise<BoardDelta | null> {
   return (await api(`/api/board${known ? `?known=${known}` : ""}`)) as BoardDelta | null;
 }
+// トップを開いた最初の1回。「自分は誰か」と一覧を1つの返事で受け取り、往復1回で描く。
+// HTML が届いた時点で layout の小さなスクリプト (lib/homeBoot.ts) が取得を始めているので、あればそれを使う。
+export type HomeBoot = BoardDelta & { me: { user: Me; scopeGoalId: string | null }; mine: string[] | null };
+let homeBoot: { at: number; p: Promise<HomeBoot> } | null = null;
+export function getHomeBoot(): Promise<HomeBoot> {
+  if (homeBoot && Date.now() - homeBoot.at < 5000) return homeBoot.p;
+  const w = window as { __kkBoot?: Promise<Response> };
+  const early = w.__kkBoot;
+  delete w.__kkBoot;
+  const p = api(HOME_BOOT_PATH, undefined, early) as Promise<HomeBoot>;
+  // 期限は届いてから数える。遅い回線で、届いたばかりの返事を捨てて取り直さないため
+  const mine = { at: Infinity, p };
+  homeBoot = mine;
+  p.then(() => { mine.at = Date.now(); }, () => { if (homeBoot === mine) homeBoot = null; });
+  return p;
+}
+export function clearHomeBoot(): void { homeBoot = null; }
 export async function assignGoalMember(goalId: string, memberId: string, canEdit = false): Promise<void> {
   await api(`/api/goals/${goalId}/members`, { method: "POST", body: JSON.stringify({ memberId, canEdit }) });
   expireBoardIfDone(goalId);
@@ -478,7 +476,17 @@ export async function getGoalBundle(id: string): Promise<GoalBundle> {
 }
 // 画面を開くとき用。押す直前に始まった先読みがあれば、それを待つ (同じものを2回取りに行かない)
 export function openGoalBundle(id: string): Promise<GoalBundle> {
+  const b = bootedBundle?.id === id && Date.now() - bootedBundle.at < 5000 ? bundleCache.get(id) : undefined;
+  bootedBundle = null;
+  if (b) return Promise.resolve(b);
   return bundleInflight.get(id) ?? getGoalBundle(id);
+}
+// タスクを直接開いたときは、画面が出る前に AppShell が取っている。その直後に画面側がもう一度取らないようにする
+let bootedBundle: { id: string; at: number } | null = null;
+export async function bootGoalBundle(id: string): Promise<void> {
+  warmGoalBundle(id);
+  await openGoalBundle(id);
+  bootedBundle = { id, at: Date.now() };
 }
 export function clearBundleCache(): void { bundleGen++; bundleCache.clear(); bundleInflight.clear(); }
 /** 押した瞬間の先読み (指が離れて画面が変わるまでの間も使う) */

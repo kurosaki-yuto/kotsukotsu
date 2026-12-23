@@ -237,7 +237,7 @@ export function ItemRow({
   return (
     <>
       <div
-        className={`group/row relative flex flex-wrap items-center gap-x-2 gap-y-1 md:gap-x-2.5 py-2 lg:py-1.5${done ? " done-row" : ""}${rowFxClass?.(node) ?? ""}`}
+        className={`kk-press group/row relative flex flex-wrap items-center gap-x-2 gap-y-1 md:gap-x-2.5 py-2 lg:py-1.5${done ? " done-row" : ""}${rowFxClass?.(node) ?? ""}`}
         style={{
           paddingLeft: depth * indent,
           opacity: dragging ? 0.4 : 1,
@@ -328,6 +328,8 @@ export function ItemRow({
             type="button"
             title="開く"
             aria-label="開く"
+            data-open
+            onPointerDown={() => warmGoalBundle(node.id)}
             onClick={(e) => {
               e.stopPropagation();
               onOpen(node.id);
@@ -358,6 +360,7 @@ export function ItemRow({
         ) : (
           <button
             type="button"
+            data-open
             onPointerDown={() => warmGoalBundle(node.id)}
             onClick={() => onOpen(node.id)}
             className={`min-w-0 basis-[10rem] grow md:grow-0 md:basis-auto break-words text-left text-[14px] cjk hover:underline ${

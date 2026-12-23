@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { openTask } from "../lib/openTask";
 import {
   getDoneCounts, prefetchGoalBundle,
   type DoneCounts,
@@ -44,7 +44,8 @@ export default function BoardSummary({ myEmail, deadlines }: { myEmail: string |
   const chips: { key: Key; label: string; count: number }[] = [];
   if (overdue.length) chips.push({ key: "overdue", label: "期限切れ", count: overdue.length });
   if (upcoming.length) chips.push({ key: "upcoming", label: "期限が近い", count: upcoming.length });
-  if (done && done.members.length) chips.push({ key: "done", label: "今日終えた", count: myDoneToday(done, myEmail) });
+  // 数が届くまでも場所は空けておく。遅れて足すと、下の一覧がまるごと下へずれる
+  if (!done || done.members.length) chips.push({ key: "done", label: "今日終えた", count: done ? myDoneToday(done, myEmail) : 0 });
   if (!chips.length) return null;
 
   // 開いていた札が0件になったら (全部閉じた等) 何も開かない
@@ -68,6 +69,7 @@ export default function BoardSummary({ myEmail, deadlines }: { myEmail: string |
               title={HINT[c.key]}
               className="flex min-h-[44px] md:min-h-0 items-center gap-1 md:gap-1.5 rounded-full border px-2 md:px-3 py-1.5 text-[12.5px] leading-[1.5] font-bold cjk transition-colors"
               style={{
+                visibility: c.key === "done" && !done ? "hidden" : undefined,
                 color: t.fg,
                 borderColor: active ? t.fg : t.border,
                 background: active ? t.bg : "var(--surface)",
@@ -93,14 +95,13 @@ export default function BoardSummary({ myEmail, deadlines }: { myEmail: string |
 }
 
 function DeadlineList({ items }: { items: DeadlineItem[] }) {
-  const router = useRouter();
   return (
     <div className="divide-y divide-[var(--border)]">
       {items.map((g) => (
         <button
           key={g.id}
           type="button"
-          onClick={() => router.push(`/goals/${g.id}`)}
+          onClick={() => openTask(g.id)}
           onMouseEnter={() => prefetchGoalBundle(g.id)}
           className="flex items-center gap-2 w-full text-left py-2.5 hover:bg-[var(--hover)]"
         >

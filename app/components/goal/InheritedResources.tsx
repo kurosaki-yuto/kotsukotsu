@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { openTask } from "../../lib/openTask";
 import { getInheritedResources, fileHref } from "../../lib/addness";
 import type { InheritedResource } from "../../lib/server/resourcesCore";
 
@@ -23,7 +24,7 @@ export function InheritedResources({ goalId }: { goalId: string }) {
       <ul className="mt-2 flex flex-col gap-1.5">
         {items.map((r) => (
           <li key={r.id} className="text-[13px] leading-snug">
-            <Link href={`/goals/${r.goal_id}`} className="mr-2 rounded px-1.5 py-0.5 text-[11px] hover:underline" style={{ background: "var(--hover)", color: "var(--foreground-soft)" }}>
+            <Link href={`/goals/${r.goal_id}`} onNavigate={(e) => { e.preventDefault(); openTask(r.goal_id); }} className="mr-2 rounded px-1.5 py-0.5 text-[11px] hover:underline" style={{ background: "var(--hover)", color: "var(--foreground-soft)" }}>
               {r.goal_name || "(無題)"}
             </Link>
             {r.url ? (

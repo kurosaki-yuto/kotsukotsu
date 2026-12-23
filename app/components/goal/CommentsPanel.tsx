@@ -12,12 +12,13 @@ import { I } from "./Icon";
 const recRecordUrl = (..._args: unknown[]): string | null => null;
 const noteRecordUrl = (..._args: unknown[]): string | null => null;
 
-export function CommentsPanel({ goalId, goalName, workspaceId, comments, setComments, loadComments, me, members, assignees, suppressNextCommentScrollRef }: {
+export function CommentsPanel({ goalId, goalName, workspaceId, loading, comments, setComments, loadComments, me, members, assignees, suppressNextCommentScrollRef }: {
   goalId: string;
   /** 「画面を録る」(こつこつレコ) の題名の初期値 */
   goalName?: string;
   /** レコを使えるワークスペースか (もちもつだけ) を見るため */
   workspaceId?: string | null;
+  loading?: boolean; // コメントがまだ届いていない (「まだコメントはありません」と言い切らない)
   comments: ChatMessage[];
   setComments: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   loadComments: () => Promise<void>;
@@ -130,12 +131,12 @@ export function CommentsPanel({ goalId, goalName, workspaceId, comments, setComm
       <div className="mt-8 lg:mt-0 lg:sticky lg:top-6 lg:h-[calc(100vh-9.5rem)] lg:flex lg:flex-col lg:min-h-0">
         <h3 className="text-[16px] font-bold mb-3 flex items-center gap-2 shrink-0">
           <I d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />コメント
-          <span className="text-[13px] font-normal text-[var(--muted-soft)]">{comments.length}</span>
+          <span className="text-[13px] font-normal text-[var(--muted-soft)]">{loading ? "" : comments.length}</span>
         </h3>
         <div className="card overflow-hidden lg:flex-1 lg:min-h-0 lg:flex lg:flex-col">
           <div className="max-h-80 lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto">
             {comments.length === 0 ? (
-              <div className="px-4 py-10 text-center text-[13px] text-[var(--muted-soft)]">まだコメントはありません</div>
+              <div className="px-4 py-10 text-center text-[13px] text-[var(--muted-soft)]">{loading ? "読み込み中…" : "まだコメントはありません"}</div>
             ) : (
               <ul className="py-1">
                 {comments.map((m) => {

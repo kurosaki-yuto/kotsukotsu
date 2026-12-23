@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { openTask } from "../lib/openTask";
 import { listNotifications, markRead, markAllRead, markNotificationsSeen } from "../lib/addness";
 import { enablePush, isStandalone, pushSupported } from "../lib/push-client";
 import type { AppNotification } from "../lib/db";
@@ -42,7 +42,6 @@ function relativeTime(iso: string): string {
 }
 
 export default function NotificationsPage() {
-  const router = useRouter();
 
   // default to the full record so reading a notification never makes it vanish
   // from the list (the 未読 tab still exists for filtering).
@@ -448,7 +447,7 @@ export default function NotificationsPage() {
                   <button
                     type="button"
                     className="btn-dark mt-5"
-                    onClick={() => router.push(`/goals/${selected.goal_id}`)}
+                    onClick={() => openTask(selected.goal_id)}
                   >
                     該当ページに飛ぶ
                   </button>

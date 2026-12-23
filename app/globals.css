@@ -261,3 +261,29 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; bo
    auto-phrase は文節で折る (Chrome 系)、balance は行の長さをそろえる (Safari 17.5 以降も対応)。
    文節が列に入りきらないときだけ中で折る (anywhere。無いと狭い列で見出しがはみ出して切れる) */
 h1, h2, h3, h4, summary { text-wrap: balance; word-break: auto-phrase; overflow-wrap: anywhere; }
+
+/* ---- 開く・戻る・押すの手応え (2026-12-23) ----
+   中身は最初のコマから出ている。動きは位置の手がかりだけで、待たせない。動かすのは transform と opacity だけ */
+.kk-push { animation: kk-push .26s cubic-bezier(.32, .72, 0, 1); }
+.kk-back { animation: kk-back .26s cubic-bezier(.32, .72, 0, 1); }
+@keyframes kk-push { from { transform: translateX(18px); opacity: .35; } }
+@keyframes kk-back { from { transform: translateX(-12px); opacity: .5; } }
+/* あとから届いた手順などは、下を突き飛ばさずに広げる */
+.kk-grow { display: grid; grid-template-rows: 1fr; animation: kk-grow .24s cubic-bezier(.32, .72, 0, 1); }
+.kk-grow > div { min-height: 0; overflow: hidden; }
+@keyframes kk-grow { from { grid-template-rows: 0fr; opacity: 0; } }
+/* 指を置いた瞬間に返す。離れるときだけ、なめらかに戻す */
+.kk-press { transition: background-color .18s; }
+.kk-press:has([data-open]:active) { background-color: var(--selected); transition-duration: 0s; }
+.chip:active, .btn-dark:active { transform: scale(.97); }
+.rail-item:active { opacity: 1; transform: scale(.94); }
+/* 起動中の骨組み。すぐ届けば動かないまま入れ替わり、長引いたときだけ、ゆっくり息をする */
+.kk-skeleton span { background: var(--selected); }
+.kk-skeleton { animation: addy-pulse 1.8s ease-in-out .6s infinite; }
+.boot-app { display: none; }
+.kk-in .boot-app { display: flex; }
+.kk-in .boot-logo { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .kk-push, .kk-back, .kk-grow, .kk-skeleton { animation: none; }
+  .chip:active, .btn-dark:active, .rail-item:active { transform: none; }
+}

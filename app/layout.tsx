@@ -3,6 +3,7 @@ import "./globals.css";
 import AppShell from "./components/AppShell";
 import PWARegister from "./components/PWARegister";
 import { FIRST_TOUCH_SCRIPT } from "./lib/firstTouch";
+import { HOME_BOOT_SCRIPT } from "./lib/homeBoot";
 
 export const metadata: Metadata = {
   title: "こつこつ",
@@ -31,8 +32,10 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="ja" className="h-full antialiased">
+    <html lang="ja" className="h-full antialiased" suppressHydrationWarning>
       <head>
+        {/* 一覧の取得を、書体や JS の読み込みを待たずに始める */}
+        <script dangerouslySetInnerHTML={{ __html: HOME_BOOT_SCRIPT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         {/* App Router のルート layout なので全ページに効く (このルールは pages/_document 向けの指摘) */}

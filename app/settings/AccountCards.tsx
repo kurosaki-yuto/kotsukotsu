@@ -3,6 +3,8 @@
 // 設定 > チーム設定 の下に出す、自分のアカウントのカード (パスワード変更・退会)。settings/page.tsx から切り出し。
 import type * as React from "react";
 import { useState } from "react";
+import { clearBoardCache } from "../lib/boardCache";
+import { leaveNow, rememberSignedIn } from "../lib/homeBoot";
 import { changeMyPassword, getAccountPlan, deleteMyAccount, type AccountPlan } from "../lib/addness";
 
 
@@ -189,6 +191,7 @@ export function DeleteAccountCard() {
     setError(null);
     try {
       await deleteMyAccount(password);
+      leaveNow(); rememberSignedIn(false); clearBoardCache(); // 端末に残した一覧も消す
       // セッションは消えている。サービスページへ戻す。
       window.location.replace("/");
     } catch (e) {

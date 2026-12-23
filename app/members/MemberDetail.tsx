@@ -2,7 +2,7 @@
 
 // メンバー画面の右ペイン (選んだメンバーの詳細・配属タスク・権限・再設定リンク)。members/page.tsx から切り出し。
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { openTask } from "../lib/openTask";
 import { assignGoalMember, unassignGoalMember, createResetLink, type ResetLinkResult } from "../lib/addness";
 import type { Member, Goal } from "../lib/db";
 import { Avatar, YouPill, ChevronGlyph, formatJoined } from "./glyphs";
@@ -21,7 +21,6 @@ export function MemberDetail({ member, assignments, loadFailed, loadAssignments,
   onToggleRole: () => void;
   onBack: () => void;
 }) {
-  const router = useRouter();
   // パスワード再設定リンク (管理者が発行し、本人の登録メールアドレスへ送る)。メンバーを切り替えたら消す。
   const [resetLink, setResetLink] = useState<({ id: string } & ResetLinkResult) | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
@@ -166,7 +165,7 @@ export function MemberDetail({ member, assignments, loadFailed, loadAssignments,
                           <li key={g.id}>
                             <button
                               type="button"
-                              onClick={() => router.push(`/goals/${g.id}`)}
+                              onClick={() => openTask(g.id)}
                               className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[var(--hover)]"
                             >
                               <span className="cjk min-w-0 text-[15px] font-semibold leading-normal">{g.name || "（無題）"}</span>
@@ -294,7 +293,7 @@ export function MemberDetail({ member, assignments, loadFailed, loadAssignments,
                         <li key={g.id} className="flex items-center gap-3">
                           <button
                             type="button"
-                            onClick={() => router.push(`/goals/${g.id}`)}
+                            onClick={() => openTask(g.id)}
                             className="cjk min-h-11 min-w-0 flex-1 py-2 text-left text-[14px] leading-normal hover:underline"
                           >
                             {g.status === "done" && <span className="mr-2 text-[12px] text-[var(--done-strong)]">完了</span>}

@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSelectedLayoutSegments } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { unreadCount, listGoals, getMe, invalidateMe, clearBundleCache, prefetchHome, getMyProfile, updateMyAvatar, listWorkspaces, createWorkspace, switchWorkspace, createInvite, UNREAD_CHANGED_EVENT, type MyProfile, type Workspace } from "../lib/addness";
+import { move, openBoard, openTask } from "../lib/openTask";
+import { leaveNow, rememberSignedIn } from "../lib/homeBoot";
+import { BootShell } from "./BootShell";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { unreadCount, listGoals, getMe, invalidateMe, clearBundleCache, clearHomeBoot, getHomeBoot, bootGoalBundle, getMyProfile, updateMyAvatar, listWorkspaces, createWorkspace, switchWorkspace, createInvite, UNREAD_CHANGED_EVENT, type MyProfile, type Workspace } from "../lib/addness";
 import { type Goal } from "../lib/db";
-import { clearBoardCache, getBoardView } from "../lib/boardCache";
+import { clearBoardCache, getBoardCache, getBoardView, restoreBoard } from "../lib/boardCache";
 import RealtimeBridge from "./RealtimeBridge";
 import LoadFailureBanner from "./LoadFailureBanner";
 
@@ -53,6 +56,13 @@ const ICON = {
 };
 
 type NavItem = { key: string; href: string; label: string; icon: React.ReactNode };
+type Views = { Goal: ComponentType<{ id: string }>; Tasks: ComponentType };
+// 公開ページ (会社サイトなど) に載せないよう、アプリを開いてから読む
+const historyIndex = (): number => (window as { navigation?: { currentEntry?: { index: number } | null } }).navigation?.currentEntry?.index ?? -1;
+const loadViews = async (): Promise<Views> => {
+  const [g, t] = await Promise.all([import("./goal/GoalDetail"), import("./tasks/TasksPage")]);
+  return { Goal: g.default, Tasks: t.default };
+};
 const NAV: NavItem[] = [
   { key: "todo", href: "/", label: "タスク", icon: ICON.todo },
   { key: "notifications", href: "/notifications", label: "通知", icon: ICON.bell },
@@ -65,7 +75,8 @@ void ICON.chat;
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || "/";
-  const officialPage = useSelectedLayoutSegments()[0] === "(official)";
+  const segments = useSelectedLayoutSegments();
+  const officialPage = segments[0] === "(official)";
   // ログインしていない人が開くページ。ここでログイン画面へ回すと、パスワード再設定の
   // メールのリンク (/reset/...) を開いた人がログイン画面に着いて先へ進めなくなる。
   // /column はコラムの公開ページ (ログインせずに読める。検索から来た人向け)。/features は機能ごとの使い方 (2026-12-06)。
@@ -82,7 +93,32 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // without this, opening a new goal keeps whatever scroll position the
   // previous page was left at instead of starting at the top.
   // タスクの一覧へ戻ったときだけは、離れたときの位置に戻す
-  useEffect(() => { mainRef.current?.scrollTo(0, pathname === "/" ? getBoardView()?.scroll ?? 0 : 0); }, [pathname]);
+  useLayoutEffect(() => { mainRef.current?.scrollTo(0, pathname === "/" ? getBoardView()?.scroll ?? 0 : 0); }, [pathname]);
+  // タスク画面と一覧は、サーバーが返すページ (children) ではなく URL を見てここで描く (lib/openTask.ts)
+  const goalId = /^\/goals\/([^/]+)$/.exec(pathname)?.[1] ?? null;
+  const onBoard = pathname === "/";
+  const [views, setViews] = useState<Views | null>(null);
+  const [viewsFailed, setViewsFailed] = useState(0);
+  useEffect(() => {
+    if (isAuthPage || views) return;
+    let alive = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    void loadViews().then((v) => { if (alive) setViews(v); })
+      .catch(() => { if (alive) retry = setTimeout(() => setViewsFailed((n) => n + 1), 1500); });
+    return () => { alive = false; clearTimeout(retry); };
+  }, [isAuthPage, views, viewsFailed]);
+  // 開くときは右から、一覧へ戻るときは左から。最初の表示では動かさない
+  const place = goalId ?? (onBoard ? "/" : "");
+  const [moved, setMoved] = useState({ place, cls: "" });
+  if (moved.place !== place) setMoved({ place, cls: !moved.place ? "" : goalId && move.forward ? "kk-push" : "kk-back" });
+  // ブラウザの戻る・進む。Next より先に受け取り、向きを決める (分からないブラウザでは戻る扱い)
+  const histIndex = useRef(-1);
+  useEffect(() => { histIndex.current = historyIndex(); }, [pathname]);
+  useEffect(() => {
+    const back = () => { move.forward = histIndex.current >= 0 && historyIndex() > histIndex.current; };
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
   const [unread, setUnread] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -92,6 +128,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<MyProfile | null>(null);
   const [authed, setAuthed] = useState<boolean | null>(null); // null = checking
   const authedRef = useRef(authed);
+  const confirmed = useRef(false); // サーバーがログインを確かめた (前回の控えを先に出しているだけのときは false)
   useEffect(() => { authedRef.current = authed; }, [authed]);
   const [authRetry, setAuthRetry] = useState(0); // bumps to re-run the check after a transient failure
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -106,6 +143,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [wsInviteBusy, setWsInviteBusy] = useState(false);
   const activeWs = useMemo(() => workspaces.find((w) => w.id === activeWsId), [workspaces, activeWsId]);
 
+  // 一覧へはサーバーを往復せずに戻る。ほかの画面はふつうに移る
+  const onNav = (href: string) => (e: { preventDefault: () => void }) => { if (href === "/") { e.preventDefault(); openBoard(); } };
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);
 
@@ -128,6 +167,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   async function onSwitchWs(id: string) {
     if (id === activeWsId) return;
     try { await switchWorkspace(id); } catch { return; }
+    clearBoardCache();
     // 全データが変わるので、router ではなく読み込み直す (意図的)
     // eslint-disable-next-line react-hooks/immutability, @next/next/no-location-assign-relative-destination
     window.location.href = "/";
@@ -138,6 +178,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     setCreating(true);
     try {
       await createWorkspace(name); // server makes it active
+      clearBoardCache();
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = "/";
     } catch {
@@ -215,6 +256,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
+    if (isAuthPage) return; // ログインしてから取る。先に取ると、ログイン後も空のままになる
     let alive = true;
     (async () => {
       try {
@@ -223,7 +265,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       } catch { /* not logged in / env not set */ }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [isAuthPage]);
 
   async function onAvatarFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -286,7 +328,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     (async () => {
       try {
         // 初回は画面がまだ無いので、確認を待たずにトップの一覧を取りに行く (直列待ちを消す)
-        if (authedRef.current === null && pathname === "/") prefetchHome();
+        // 中身が届いた = ログインしている、なので、下の確認を待たずに画面を出す
+        const show = () => { if (alive) { confirmed.current = true; setAuthed(true); rememberSignedIn(true); } };
+        // 前にこの端末で開いた一覧が残っていれば、確認を待たずに出す。ログインが切れていれば、下の確認でログイン画面へ回る
+        const start = authedRef.current === null;
+        if (start && (pathname === "/" || goalId) && restoreBoard()) setAuthed(true);
+        if (start && pathname === "/") getHomeBoot().then(show, () => {});
+        else if (start && goalId) bootGoalBundle(goalId).then(show, () => {});
         // ここで取った答えを getMe() の共有キャッシュに載せ、画面側の「自分は誰か」に使い回す
         invalidateMe();
         // 5xx / 通信失敗は「ログインしていない」ではない (getMe が throw する)。D1 が
@@ -295,20 +343,27 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         const d = await getMe();
         if (!alive) return;
         if (d.user) {
-          setAuthed(true);
+          const kept = getBoardCache();
+          // 控えが別の人・別の会社の物だった (一覧の画面は TasksPage が差し替える)
+          if (goalId && kept?.disk && kept.view !== (d.view ?? null)) { clearBoardCache(); window.location.reload(); return; }
+          show();
         } else {
-          setAuthed(false);
+          rememberSignedIn(false);
           clearBoardCache();
+          // 使っている途中で切れたときは読み込み直す。検索の候補や会社の一覧を、次の人の画面に残さない
+          if (authedRef.current) { window.location.replace("/login"); return; }
+          setAuthed(false);
+          clearHomeBoot();
           clearBundleCache();
           router.replace("/login");
         }
       } catch {
         // 確認できなかっただけ。ログイン済みならそのまま、初回なら少し待って再確認
-        if (alive && authedRef.current !== true) setTimeout(() => { if (alive) setAuthRetry((n) => n + 1); }, 2000);
+        if (alive && !confirmed.current) setTimeout(() => { if (alive) setAuthRetry((n) => n + 1); }, 2000);
       }
     })();
     return () => { alive = false; };
-  }, [pathname, router, isAuthPage, authRetry]);
+  }, [pathname, goalId, router, isAuthPage, authRetry]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -356,17 +411,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [q, goals]);
 
   async function logout() {
+    leaveNow();
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
     } catch {
       /* ignore network errors — clear client state regardless */
     }
+    rememberSignedIn(false);
     clearBoardCache();
-    clearBundleCache();
-    setMenuOpen(false);
-    setMobileMenuOpen(false);
-    router.push("/login");
+    // 読み込み直して、前の人の一覧・検索の候補・会社・画像をまとめて捨てる
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.href = "/login";
   }
+
+  // 画面の部品がまだ・読めなかったとき。3回失敗したら押せる物を出す (白いまま止めない)
+  const waiting = (
+    <div className="flex min-h-[60vh] items-center justify-center bg-white text-[var(--muted)]">
+      {viewsFailed >= 3 && <div className="text-center"><p className="mb-3">画面を読み込めませんでした</p><button type="button" className="btn-dark" onClick={() => window.location.reload()}>もう一度開く</button></div>}
+    </div>
+  );
 
   // Auth pages render without the app chrome (rail / topbar).
   if (isAuthPage) {
@@ -377,20 +440,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // from flashing for logged-out users while redirecting to /login).
   // 空の div だと、デスクトップアプリ (PWA) として開いたときに「中身の無い白い窓」が
   // 先に出て見える (ブラウザ枠が無いため)。確認中はロゴだけ出して「起動中」と分かるようにする。
-  if (authed !== true) {
-    return (
-      <div className="flex h-screen w-full items-center justify-center" style={{ background: "var(--app-bg)" }} aria-busy="true" aria-label="こつこつを起動中">
-        <div className="flex flex-col items-center gap-3" style={{ animation: "addy-pulse 1.6s ease-in-out infinite" }}>
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl text-white" style={{ background: "var(--accent)" }}>
-            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M20 4C11 4 4 11 4 20" /><path d="M20 4c0 7-5 13-12 14l-4 0 0-4" /><path d="M14 8l-7 7" />
-            </svg>
-          </div>
-          <span className="text-sm font-medium" style={{ color: "var(--muted)" }}>こつこつ</span>
-        </div>
-      </div>
-    );
-  }
+  if (authed !== true) return <BootShell nav={NAV} search={ICON.search} home={pathname === "/"} />;
 
   return (
     <div className="flex h-screen w-full overflow-hidden">
@@ -409,7 +459,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <div className="relative mb-3 mt-1">
             <button
               type="button"
-              onClick={() => router.push("/")}
+              onClick={openBoard}
               className="text-[#7c93ff]"
               aria-label="タスク一覧へ戻る"
               title="タスク一覧へ戻る"
@@ -418,7 +468,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
           {NAV.map((n) => (
-            <Link key={n.key} href={n.href} className={`rail-item${isActive(n.href) ? " active" : ""}`}>
+            <Link key={n.key} href={n.href} onNavigate={onNav(n.href)} className={`rail-item${isActive(n.href) ? " active" : ""}`}>
               <span>{n.icon}</span>
               <span>{n.label}</span>
               {n.key === "notifications" && unread > 0 && <span className="rail-badge">{unread > 99 ? "99+" : unread}</span>}
@@ -504,8 +554,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <LoadFailureBanner />
-        <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto pb-16 md:pb-0" style={{ background: "var(--app-bg)" }}>
-          {children}
+        <main ref={mainRef} className={`flex-1 min-h-0 overflow-y-auto pb-16 md:pb-0${place ? " overflow-x-hidden" : ""}`} style={{ background: "var(--app-bg)" }}>
+          {place ? (
+            <div key={place} className={`grid min-h-full grid-cols-[minmax(0,1fr)] ${moved.cls}`}>
+              {goalId ? (views ? <views.Goal id={goalId} /> : waiting) : segments.length > 0 ? (views ? <views.Tasks /> : waiting) : children}
+            </div>
+          ) : children}
         </main>
       </div>
 
@@ -515,6 +569,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <Link
             key={n.key}
             href={n.href}
+            onNavigate={onNav(n.href)}
             className={`rail-item relative flex-1 flex flex-col items-center justify-center gap-0.5${isActive(n.href) ? " active" : ""}`}
           >
             <span>{n.icon}</span>
@@ -604,13 +659,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               placeholder="ゴールを検索 / 移動…"
               className="w-full bg-transparent px-5 py-4 text-base focus:outline-none border-b"
               style={{ borderColor: "var(--border)" }}
-              onKeyDown={(e) => { if (e.key === "Enter" && filtered[0]) { router.push(`/goals/${filtered[0].id}`); setPaletteOpen(false); } }}
+              onKeyDown={(e) => { if (e.key === "Enter" && filtered[0]) { openTask(filtered[0].id); setPaletteOpen(false); } }}
             />
             <div className="max-h-80 overflow-y-auto py-2">
               {filtered.length === 0 ? (
                 <div className="px-5 py-3 text-sm text-[var(--muted)]">該当なし</div>
               ) : filtered.map((g) => (
-                <button key={g.id} onClick={() => { router.push(`/goals/${g.id}`); setPaletteOpen(false); }}
+                <button key={g.id} onClick={() => { openTask(g.id); setPaletteOpen(false); }}
                   className="block w-full text-left px-5 py-2.5 text-[15px] hover:bg-[var(--hover)]">
                   {g.emoji && <span className="mr-2">{g.emoji}</span>}{g.name}
                 </button>

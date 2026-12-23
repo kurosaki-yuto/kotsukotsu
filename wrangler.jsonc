@@ -10,6 +10,8 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  // データ (D1) の近くで処理を動かす。遠い拠点で動くと、問い合わせのたびに往復して遅くなる
+  "placement": { "mode": "smart" },
   "d1_databases": [
     {
       "binding": "DB",

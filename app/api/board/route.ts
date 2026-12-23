@@ -41,6 +41,16 @@ export async function GET(req: Request) {
   const body = JSON.stringify({ view, goals, members });
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
   const hash = [...new Uint8Array(digest).slice(0, 12)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  if (new URL(req.url).searchParams.get("known") === hash) return new Response(null, { status: 204 });
+  const q = new URL(req.url).searchParams;
+  // トップを開いた最初の1回だけ、「自分は誰か」と自分の担当も一緒に返す (画面の往復を1回で済ませる)
+  if (q.get("boot")) {
+    const { id, email, name } = ctx.user;
+    return json({
+      hash, view, goals, members,
+      me: { user: { id, email, name, role: ctx.role }, scopeGoalId: ctx.scopeGoalId },
+      mine: ctx.role !== "admin" && !ctx.scopeGoalId ? roots : null,
+    });
+  }
+  if (q.get("known") === hash) return new Response(null, { status: 204 });
   return json({ hash, view, goals, members });
 }

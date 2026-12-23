@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { openTask } from "../lib/openTask";
 import type { DoneCounts as Data } from "../lib/addness";
 
 // 「終えたタスク」の中身。メンバー全員の今日・今週 (月曜から) の完了数 (/api/done-counts)。
@@ -13,7 +13,6 @@ export function myDoneToday(data: Data, myEmail: string | null): number {
 }
 
 export function DoneCountsBody({ data, myEmail }: { data: Data; myEmail: string | null }) {
-  const router = useRouter();
   const [range, setRange] = useState<"today" | "week">("today");
   const [showMine, setShowMine] = useState(false);
 
@@ -60,7 +59,7 @@ export function DoneCountsBody({ data, myEmail }: { data: Data; myEmail: string 
             <ul className="mt-1.5 flex flex-col gap-1">
               {data.mineToday.map((t) => (
                 <li key={t.id}>
-                  <button type="button" onClick={() => router.push(`/goals/${t.id}`)} className="block w-full truncate text-left text-[12.5px] hover:underline" style={{ color: "var(--foreground-soft)" }}>
+                  <button type="button" onClick={() => openTask(t.id)} className="block w-full truncate text-left text-[12.5px] hover:underline" style={{ color: "var(--foreground-soft)" }}>
                     ✓ {t.name}
                   </button>
                 </li>
