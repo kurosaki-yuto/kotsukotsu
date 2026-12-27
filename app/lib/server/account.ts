@@ -65,6 +65,7 @@ export async function deleteAccount(userId: string, email: string): Promise<{ ok
       { sql: "DELETE FROM members WHERE workspace_id = ?", args: [w] },
       { sql: "DELETE FROM invites WHERE workspace_id = ?", args: [w] },
       { sql: "DELETE FROM mcp_instruction_delivery WHERE ws_id = ?", args: [w] },
+      { sql: "DELETE FROM mcp_usage_days WHERE ws_id = ?", args: [w] },
       { sql: "DELETE FROM workspace_members WHERE workspace_id = ?", args: [w] },
       { sql: "DELETE FROM workspaces WHERE id = ?", args: [w] },
     );
@@ -97,6 +98,8 @@ export async function deleteAccount(userId: string, email: string): Promise<{ ok
     { sql: "DELETE FROM push_subscriptions WHERE user_id = ?", args: [userId] },
     { sql: "DELETE FROM password_resets WHERE user_id = ?", args: [userId] },
     { sql: "DELETE FROM sessions WHERE user_id = ?", args: [userId] },
+    // 先に外されていたワークスペースの分も残さないよう、所属に関係なく本人の行を全部消す
+    { sql: "DELETE FROM mcp_usage_days WHERE actor_key = ?", args: [userId] },
     { sql: "DELETE FROM users WHERE id = ?", args: [userId] },
   );
 

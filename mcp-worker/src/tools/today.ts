@@ -93,6 +93,54 @@ async function myTasksIn(env: Env, wsId: string, auth: McpAuth, who: string, lim
   return { today, member: memberName, email, rows };
 }
 
+type TodayItem = { id: string; status?: string; completed_at?: string | null };
+const OPEN_MAX = 5;
+const CARRIED_MAX = 10;
+
+/**
+ * 今日に入れた物のほかに、今日の話に要る物。今日に入れる操作 (set_today) をしていない人が「今日のタスクは？」と
+ * 聞くと、期限切れがあっても空しか返らず、聞くだけで何も進まなかった (2026-12-27 本番の記録で確認)。
+ */
+async function besidesToday(env: Env, wsId: string, auth: McpAuth, today: string, items: TodayItem[]) {
+  const scoped = !!auth.scopeRoots;
+  // 管理者には全員の分が見えるので、同僚の残りを本人の物として出さないよう担当で絞る。
+  // ワークスペース全体のキーで繋いでいるときは「本人」が居ないので絞れない (次の一手も付けない)
+  const email = auth.actor?.email?.trim() ?? "";
+  const { results } = await env.DB.prepare(
+    `${scoped ? SUBTREE_CTE : ""}
+     SELECT p.id, p.name AS text, p.today_date, p.deadline FROM projects p
+      WHERE p.workspace_id = ? AND p.today_date < ? AND p.status NOT IN ('done', 'archived') AND p.archived_at IS NULL
+        ${scoped ? "AND p.id IN (SELECT id FROM sub)" : ""}
+        ${email ? `AND (NOT EXISTS (SELECT 1 FROM goal_members g WHERE g.goal_id = p.id)
+             OR EXISTS (SELECT 1 FROM goal_members g JOIN members m ON m.id = g.member_id
+                         WHERE g.goal_id = p.id AND m.workspace_id = p.workspace_id AND lower(m.email) = lower(?)))` : ""}
+      ORDER BY p.today_date DESC, p.order_idx, p.id LIMIT ${CARRIED_MAX + 1}`
+  ).bind(...(scoped ? [wsId, JSON.stringify(auth.scopeRoots)] : []), wsId, today, ...(email ? [email] : []))
+    .all<{ id: string; text: string; today_date: string; deadline: string | null }>();
+  const carriedAll = results ?? [];
+  const carried = carriedAll.slice(0, CARRIED_MAX);
+  const shown = new Set([...items, ...carried].map((r) => r.id));
+  const openAll = email
+    ? (await myTasksIn(env, wsId, auth, "", OPEN_MAX + 1 + shown.size, 0)).rows.filter((r) => !shown.has(r.id))
+    : [];
+  const open = openAll.slice(0, OPEN_MAX).map((r) => ({ id: r.id, text: r.name, deadline: r.deadline, why: r.why }));
+  // 旧アウトライナーの行には status が無く、済みは completed_at だけで分かる
+  const nothingLeft = items.every((r) => r.status === "done" || r.status === "archived" || !!r.completed_at);
+  return {
+    carried_over: carried,
+    carried_over_has_more: carriedAll.length > CARRIED_MAX,
+    my_open: open,
+    my_open_has_more: openAll.length > OPEN_MAX,
+    ...(email && nothingLeft && (carried.length || open.length)
+      ? {
+          next_action:
+            "今日に入れた未完了のタスクは無い。carried_over と my_open を本人に見せ、終わった物と今日やる物を聞く。" +
+            "終わった物は complete_subtask、今日やる物は set_today、途中まで進んだ物は update_goal の current_state で記録する。",
+        }
+      : {}),
+  };
+}
+
 type TurnItem = { id: string; name: string; parent_name: string | null; deadline: string | null; state_updated_at: string | null; ball: string | null; direct: boolean };
 
 function turnOrder(a: TurnItem, b: TurnItem): number {
@@ -141,12 +189,16 @@ export const todayTools: Record<string, ToolDef> = {
     description:
       "指定した日 (today_date) に入っているものを全部返す。日付の省略時はワークスペースのタイムゾーン " +
       "(workspaces.timezone、既定 Asia/Tokyo) での今日。各行の type は \"goal\" (今の形。今日に入れたゴール・タスク) " +
-      "か \"node\" (旧アウトライナーの行)。済みかどうかは status='done' / completed_at で分かる。",
+      "か \"node\" (旧アウトライナーの行)。済みかどうかは status='done' / completed_at で分かる。" +
+      "今日を見たときは、前の日に入れたまま未完了の分 (carried_over・最大10件。本人の担当と、担当がいない物) と、" +
+      "今日に入っていない本人の担当タスク (my_open・期限切れ→進行中→期限が近い順に最大5件) も返す。" +
+      "それより多いときは carried_over_has_more / my_open_has_more が true (残りは list_my_tasks で見られる)。",
     schema: z.object({
       date: z.string().optional().describe("YYYY-MM-DD。省略時はワークスペースのタイムゾーンでの今日"),
     }),
     handler: async (args, env, wsId, auth) => {
-      const date = args.date ?? (await workspaceToday(env.DB, wsId)).date;
+      const { date: today } = await workspaceToday(env.DB, wsId);
+      const date = args.date ?? today;
       const scoped = !!auth.scopeRoots;
       const rootsJson = scoped ? JSON.stringify(auth.scopeRoots) : null;
 
@@ -180,7 +232,9 @@ export const todayTools: Record<string, ToolDef> = {
       const nodeBinds = scoped ? [wsId, rootsJson, date, wsId] : [date, wsId];
       const nodes = await env.DB.prepare(nodeSql).bind(...nodeBinds).all();
 
-      return { date, items: [...(goals.results ?? []), ...(nodes.results ?? [])] };
+      const items = [...(goals.results ?? []), ...(nodes.results ?? [])] as TodayItem[];
+      if (date !== today) return { date, items };
+      return { date, items, ...(await besidesToday(env, wsId, auth, today, items)) };
     },
   },
 

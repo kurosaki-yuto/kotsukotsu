@@ -37,6 +37,7 @@ import { runDueReminders, runSelfCheck, isDailySelfCheckTick, runStallSweep, run
 import { Env, MUTATING_TOOLS, PUSH_TOOLS } from "./env";
 import { McpAuth, PushPayload, RPC, SUBTREE_CTE, ToolDef, authForWorkspace, corsHeaders, jsonResponse, notifyPush, notifyRealtime, reachableWorkspaces, resolveAuth, rpcError, rpcResult, toolText } from "./lib";
 import { PROTOCOL_VERSION, SERVER_INFO, buildInstructions, instructionsAreStale, instructionsVersion, markInstructionsDelivered } from "./instructions";
+import { recordUsage } from "./usage";
 // 顧客台帳 (kotsukotsu-crm) のツールを同じ接続に並べて取り次ぐ。MCP の接続先を1本にするため。
 import { callCrmTool, crmInstructions, crmToolsList, isCrmTool } from "./crm";
 // こつこつノート (kotsukotsu-note) の会議の記録のツールも同じ接続に並べて取り次ぐ (2026-12-21)。
@@ -82,11 +83,14 @@ const TOOLS_LIST = Object.entries(tools).map(([name, def]) => {
 
 // JSON-RPC の生の要求。形は中で検査する
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function handleRpc(message: any, env: Env, auth: McpAuth): Promise<unknown | null> {
+async function handleRpc(message: any, env: Env, auth: McpAuth, later: (p: Promise<unknown>) => void): Promise<unknown | null> {
   // Notifications (no id) -> no response.
   const isNotification = message.id === undefined || message.id === null;
   const { method, params, id } = message;
   const wsId = auth.wsId;
+  // 利用日数の記録 (src/usage.ts)。返事を待たせず、失敗してもツールの結果には響かせない
+  const countUse = (callAuth: McpAuth, tool: string) =>
+    later(recordUsage(env, callAuth, tool).catch((err) => console.log(`usage bookkeeping failed: ${(err as { message?: string })?.message ?? err}`)));
   // Observability: which JSON-RPC method (and tool) each caller invokes.
   console.log(`rpc method=${method}${method === "tools/call" ? ` tool=${params?.name}` : ""} ws=${wsId} actor=${auth.actor ? auth.actor.email ?? auth.actor.name : "ws-key"}`);
 
@@ -134,7 +138,9 @@ async function handleRpc(message: any, env: Env, auth: McpAuth): Promise<unknown
           // こつこつノートのツール。顧客台帳と同じく、どのワークスペースの本人として動くかはこちらで決めて渡す。
           try {
             const callAuth = await authForWorkspace(env, auth, params?.arguments?.workspace);
-            return rpcResult(id, await callNoteTool(env, callAuth, name, params?.arguments ?? {}));
+            const res = await callNoteTool(env, callAuth, name, params?.arguments ?? {});
+            if (!(res as { isError?: boolean } | null)?.isError) countUse(callAuth, name);
+            return rpcResult(id, res);
           } catch (err: unknown) {
             return rpcResult(id, {
               content: [{ type: "text", text: `Error: ${String((err as { message?: string })?.message ?? err)}` }],
@@ -145,7 +151,9 @@ async function handleRpc(message: any, env: Env, auth: McpAuth): Promise<unknown
         // 顧客台帳のツール。どのワークスペースの本人として動くかはこちらで決めて渡す。
         try {
           const callAuth = await authForWorkspace(env, auth, params?.arguments?.workspace);
-          return rpcResult(id, await callCrmTool(env, callAuth, name, params?.arguments ?? {}));
+          const res = await callCrmTool(env, callAuth, name, params?.arguments ?? {});
+          if (!(res as { isError?: boolean } | null)?.isError) countUse(callAuth, name);
+          return rpcResult(id, res);
         } catch (err: unknown) {
           return rpcResult(id, {
             content: [{ type: "text", text: `Error: ${String((err as { message?: string })?.message ?? err)}` }],
@@ -194,6 +202,7 @@ async function handleRpc(message: any, env: Env, auth: McpAuth): Promise<unknown
           }
           await notifyPush(env, wsId, goalId, undefined, payload);
         }
+        countUse(callAuth, name);
         const res = toolText(result);
         // Only when the rules actually changed since this caller last saw them.
         try {
@@ -280,7 +289,7 @@ export default {
     ctx.waitUntil(runTemplateSchedules(env, new Date(event.scheduledTime)).catch((e) => console.log(`[template-schedule] ${e instanceof Error ? e.message : String(e)}`)));
     if (isDailySelfCheckTick(event)) ctx.waitUntil(runSelfCheck(env));
   },
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
@@ -400,18 +409,20 @@ export default {
       return jsonResponse(rpcError(null, RPC.PARSE_ERROR, "invalid JSON"), 400);
     }
 
+    const later = (p: Promise<unknown>) => ctx.waitUntil(p);
+
     // Batch support (array of requests). 上限 20 (無制限だと 1 要求で D1 を占有できる)
     if (Array.isArray(payload)) {
       if (payload.length > 20) return jsonResponse(rpcError(null, RPC.INVALID_REQUEST, "batch too large (max 20)"), 400);
       const responses = (
-        await Promise.all(payload.map((m) => handleRpc(m, env, auth)))
+        await Promise.all(payload.map((m) => handleRpc(m, env, auth, later)))
       ).filter((r): r is object => r !== null);
       // If every entry was a notification, return 202 with no body.
       if (responses.length === 0) return new Response(null, { status: 202, headers: corsHeaders() });
       return jsonResponse(responses);
     }
 
-    const response = await handleRpc(payload, env, auth);
+    const response = await handleRpc(payload, env, auth, later);
     if (response === null) {
       // Notification -> 202 Accepted, no body (per Streamable HTTP spec).
       return new Response(null, { status: 202, headers: corsHeaders() });
