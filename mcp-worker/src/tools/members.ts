@@ -1,5 +1,6 @@
 // MCP ツール (members)。index.ts の tools から切り出し。
 import { z } from "zod";
+import { TOUCH_SQL } from "../../../app/lib/shelve";
 import { ToolDef, assertAdmin, assertCanManage, assertGoalInScope, uid } from "../lib";
 
 export const membersTools: Record<string, ToolDef> = {
@@ -36,6 +37,8 @@ export const membersTools: Record<string, ToolDef> = {
       )
         .bind(args.goalId, args.memberId, args.canEdit ? 1 : 0)
         .run();
+      // しまってあるタスクを振ったら、振られた人の一覧に出るように戻す
+      await env.DB.prepare(TOUCH_SQL).bind(args.goalId, wsId).run();
       return { ok: true };
     },
   },

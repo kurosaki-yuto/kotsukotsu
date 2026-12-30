@@ -10,6 +10,7 @@
 import { Env } from "./env";
 import { notifyPush, notifyRealtime, nowIso, recordRecipients, uid } from "./lib";
 import { sweepStalled } from "../../app/lib/stall";
+import { sweepShelved } from "../../app/lib/shelve";
 import { parseTemplateRow, scheduleOccurrence, applyTemplate, normalizeValues, missingRequiredInputs, substitute, describeSchedule, type Template, type TemplateRow } from "../../app/lib/server/templateCore";
 import { localDate } from "./today";
 export async function runDueReminders(env: Env): Promise<void> {
@@ -109,6 +110,9 @@ export async function runStallSweep(env: Env, event: ScheduledEvent): Promise<vo
   if (d.getUTCMinutes() >= 5) return;
   const n = await sweepStalled(env.DB as never, d);
   if (n) console.log(`[stall] marked ${n} task(s) as stalled`);
+  // 続けて、長く動いていないタスクを一覧からしまう (決まりのある会社だけ。app/lib/shelve.ts)
+  const shelved = await sweepShelved(env.DB as never, d);
+  if (shelved) console.log(`[shelve] shelved ${shelved} task(s)`);
 }
 
 // ---------------------------------------------------------------------------

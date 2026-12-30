@@ -7,12 +7,15 @@ import { listChildren, listGoalMembersBatch, toggleItemDone, setItemStarted, pre
 import type { Goal } from "../../lib/db";
 import { InProgressBadge, TaskCheck } from "../InProgress";
 import { Assignees } from "../Assignees";
+import { isShelved } from "../../lib/shelve";
+import { ShelvedToggle } from "../ShelvedToggle";
 
 // Lazy, collapsible subtask tree shown inline under a goal-page task row.
 export function SubTree({ parentId, depth }: { parentId: string; depth: number }) {
   const [kids, setKids] = useState<Goal[] | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showDone, setShowDone] = useState(false);
+  const [showShelved, setShowShelved] = useState(false);
   const [kidAssignees, setKidAssignees] = useState<Record<string, GoalMember[]>>({});
   useEffect(() => {
     let alive = true;
@@ -42,6 +45,7 @@ export function SubTree({ parentId, depth }: { parentId: string; depth: number }
   if (kids === null) return <li className="px-4 py-2 text-[12px] text-[var(--muted-soft)]" style={{ paddingLeft: pad }}>読み込み中…</li>;
   if (kids.length === 0) return <li className="px-4 py-2 text-[12px] text-[var(--muted-soft)]" style={{ paddingLeft: pad }}>サブタスクなし</li>;
   const doneKids = kids.filter((k) => k.status === "done");
+  const shelvedKids = kids.filter(isShelved);
   const renderRow = (k: Goal) => {
     const done = k.status === "done";
     const isOpen = open.has(k.id);
@@ -64,7 +68,12 @@ export function SubTree({ parentId, depth }: { parentId: string; depth: number }
   // 「どのタスクの隣の何が終わったのか」は順番が崩れると分からなくなる。
   return (
     <>
-      {(showDone ? kids : kids.filter((k) => k.status !== "done")).map(renderRow)}
+      {kids.filter((k) => (showDone || k.status !== "done") && (showShelved || !isShelved(k))).map(renderRow)}
+      {shelvedKids.length > 0 && (
+        <li className="border-b last:border-0" style={{ borderColor: "var(--border)" }}>
+          <ShelvedToggle count={shelvedKids.length} open={showShelved} onToggle={() => setShowShelved((v) => !v)} className="pr-4" style={{ paddingLeft: pad }} />
+        </li>
+      )}
       {doneKids.length > 0 && (
         <li className="border-b last:border-0" style={{ borderColor: "var(--border)" }}>
           <button

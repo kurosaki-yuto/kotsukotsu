@@ -1,6 +1,7 @@
 import "server-only";
 import { all, first, run, runChanges, uid, nowIso, db } from "../db";
 import { sweepStalled, CLEAR_STALL_SET } from "../../stall";
+import { TOUCH_SQL } from "../../shelve";
 
 // ---------------- 作業の手順 (task_steps) ----------------
 // AI が作業を始めるときに切る手順。子タスクにすると人が頼んだタスクと同じ盤に並ぶので、タスクの中のチェックリストとして持つ。
@@ -15,7 +16,7 @@ export async function setStepDone(stepId: string, done: boolean, wsId: string): 
   const s = await first<{ task_id: string }>("SELECT task_id FROM task_steps WHERE id = ? AND workspace_id = ?", stepId, wsId);
   if (!s) return null;
   await run("UPDATE task_steps SET done_at = ? WHERE id = ? AND workspace_id = ?", done ? nowIso() : null, stepId, wsId);
-  await run(`UPDATE projects SET ${CLEAR_STALL_SET} WHERE id = ? AND workspace_id = ? AND stalled_at IS NOT NULL`, s.task_id, wsId);
+  await run(`UPDATE projects SET ${CLEAR_STALL_SET} WHERE id = ? AND workspace_id = ? AND (stalled_at IS NOT NULL OR shelved_at IS NOT NULL)`, s.task_id, wsId);
   return s.task_id;
 }
 
@@ -25,7 +26,7 @@ export async function addStep(taskId: string, text: string, wsId: string, by: st
     "INSERT INTO task_steps (id, task_id, workspace_id, text, order_idx, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
     uid(), taskId, wsId, text, (max?.m ?? -1) + 1, nowIso(), by
   );
-  await run(`UPDATE projects SET ${CLEAR_STALL_SET} WHERE id = ? AND workspace_id = ? AND stalled_at IS NOT NULL`, taskId, wsId);
+  await run(`UPDATE projects SET ${CLEAR_STALL_SET} WHERE id = ? AND workspace_id = ? AND (stalled_at IS NOT NULL OR shelved_at IS NOT NULL)`, taskId, wsId);
 }
 
 // ---------------- タスク画面の「片付け」: 閉じていい？ / 止まっている ----------------
@@ -94,7 +95,7 @@ export async function listAttention(
     ),
     all<{ id: string; name: string; parent_name: string | null; stalled_at: string; stalled_note: string | null }>(
       `SELECT p.id, p.name, ${vis.parentName("par")} AS parent_name, p.stalled_at, p.stalled_note ${from}
-        WHERE p.workspace_id = ? AND p.status = 'active' AND p.stalled_at IS NOT NULL AND ${vis.sql}
+        WHERE p.workspace_id = ? AND p.status = 'active' AND p.stalled_at IS NOT NULL AND p.shelved_at IS NULL AND ${vis.sql}
         ORDER BY p.stalled_at DESC`,
       ...vis.args, wsId, ...vis.args
     ),
@@ -126,6 +127,11 @@ function doneLine(state: string | null): string {
 /** 「まだ」: 現状が書き換わるまで「閉じていい？」に出さない */
 export async function dismissClose(id: string, wsId: string): Promise<boolean> {
   return (await runChanges("UPDATE projects SET close_dismissed_at = ? WHERE id = ? AND workspace_id = ?", nowIso(), id, wsId)) > 0;
+}
+
+/** 「一覧に戻す」: しまったタスクを戻す */
+export async function unshelve(id: string, wsId: string): Promise<boolean> {
+  return (await runChanges(TOUCH_SQL, id, wsId)) > 0;
 }
 
 /** 「確認した」: 止まっている印を消す */

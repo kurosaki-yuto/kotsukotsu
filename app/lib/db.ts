@@ -26,6 +26,8 @@ export type Project = {
   // 進行中のまま24時間動かなかった (lib/stall.ts)。動かすか「確認した」で消える
   stalled_at?: string | null;
   stalled_note?: string | null;
+  // 長く動かず、一覧からしまった (lib/shelve.ts)。動かすか「一覧に戻す」で消える
+  shelved_at?: string | null;
   // 親の完了の基準のうち、このタスクで埋める行 (0031。MCP の add_subtask の closes)
   closes_criteria?: string | null;
   // 見える範囲の上の親 (名前だけ・閲覧のみ)。トップのツリーで何に紐づくかを見せる用 (/api/goals?context=1)

@@ -4,6 +4,8 @@
 // 誰がいつ始めて止まったかを stalled_note に残す。画面 (/api/attention) と MCP の cron の両方から呼ぶ。
 // 「動いた」= 開始・現状の更新・作業の手順の追加/チェック のどれか。
 
+import { UNSHELVE_SET } from "./shelve";
+
 export const STALL_HOURS = 24;
 
 type DB = {
@@ -62,5 +64,5 @@ export async function sweepStalled(db: DB, now: Date, wsId?: string): Promise<nu
   return rows.length;
 }
 
-/** 動いたら止まった印を消す。開始・完了・現状の更新・手順の操作のときに呼ぶ SQL 断片 (SET 句に足す) */
-export const CLEAR_STALL_SET = "stalled_at = NULL, stalled_note = NULL";
+/** 動いたら止まった印を消し、しまってあれば一覧に戻す。開始・完了・現状の更新・手順の操作のときに呼ぶ SQL 断片 (SET 句に足す) */
+export const CLEAR_STALL_SET = `stalled_at = NULL, stalled_note = NULL, ${UNSHELVE_SET}`;

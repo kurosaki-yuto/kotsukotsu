@@ -3,6 +3,7 @@ import { createNotification } from "./notifications";
 import { all, first, run, runChanges, batch, uid, nowIso } from "../db";
 import { ballRank, ballText, personKeys } from "../../ball";
 import { CLEAR_STALL_SET } from "../../stall";
+import { TOUCH_SQL, unshelveIfChanged } from "../../shelve";
 import { visibility } from "./attention";
 
 // ---------------- goals (projects) ----------------
@@ -20,7 +21,7 @@ export async function listGoals(wsId: string, scope: GoalScope = null, mode: Goa
   const statusClause = goalStatusClause(mode);
   const roots = scopeRoots(scope);
   if (roots === null) {
-    return all(`SELECT id, name, order_idx, created_at, emoji, deadline, owner, status, archived_at, parent_goal_id, created_by, workspace_id, started_at, started_by_name, started_via FROM projects WHERE ${statusClause} AND workspace_id = ? ORDER BY order_idx ASC, created_at ASC`, wsId);
+    return all(`SELECT id, name, order_idx, created_at, emoji, deadline, owner, status, archived_at, parent_goal_id, created_by, workspace_id, started_at, started_by_name, started_via, shelved_at FROM projects WHERE ${statusClause} AND workspace_id = ? ORDER BY order_idx ASC, created_at ASC`, wsId);
   }
   // scoped member: only the scope roots and their descendants
   return all(
@@ -29,7 +30,7 @@ export async function listGoals(wsId: string, scope: GoalScope = null, mode: Goa
        UNION
        SELECT p.id FROM sub CROSS JOIN projects p ON p.parent_goal_id = sub.id WHERE p.workspace_id = ?
      )
-     SELECT id, name, order_idx, created_at, emoji, deadline, owner, status, archived_at, parent_goal_id, created_by, workspace_id, started_at, started_by_name, started_via FROM projects WHERE workspace_id = ? AND ${statusClause} AND id IN (SELECT id FROM sub)
+     SELECT id, name, order_idx, created_at, emoji, deadline, owner, status, archived_at, parent_goal_id, created_by, workspace_id, started_at, started_by_name, started_via, shelved_at FROM projects WHERE workspace_id = ? AND ${statusClause} AND id IN (SELECT id FROM sub)
      ORDER BY order_idx ASC, created_at ASC`,
     JSON.stringify(roots), wsId, wsId, wsId
   );
@@ -95,6 +96,13 @@ export async function updateGoal(id: string, patch: Record<string, unknown>, wsI
     sets.push("criteria_updated_at = CASE WHEN completion_criteria IS NOT ? THEN ? ELSE criteria_updated_at END");
     binds.push(patch.completion_criteria, now);
   }
+  // 名前・期限・基準・現状・状態を変えた = 動いたので、しまってあれば一覧に戻す
+  const moved = keys.filter((k) => ["name", "deadline", "completion_criteria", "current_state", "status"].includes(k));
+  if (moved.length) {
+    const values = moved.map((k) => patch[k]);
+    sets.push(unshelveIfChanged(moved));
+    binds.push(...values, ...values);
+  }
   await run(`UPDATE projects SET ${sets.join(", ")} WHERE id = ? AND workspace_id = ?`, ...binds, id, wsId);
 }
 // アーカイブは配下ごと落とす。自分の行だけ落とすと、残った子は親が一覧から
@@ -120,7 +128,7 @@ export async function archiveGoal(id: string, wsId: string) {
 // to a contiguous 0..n so ordering stays clean. Returns false on an invalid move.
 export async function moveGoal(id: string, newParentId: string | null, beforeId: string | null, wsId: string): Promise<boolean> {
   if (newParentId === id) return false;
-  const self = await first<{ id: string }>("SELECT id FROM projects WHERE id = ? AND workspace_id = ?", id, wsId);
+  const self = await first<{ id: string; parent_goal_id: string | null }>("SELECT id, parent_goal_id FROM projects WHERE id = ? AND workspace_id = ?", id, wsId);
   if (!self) return false;
   if (newParentId) {
     const dest = await first<{ id: string }>("SELECT id FROM projects WHERE id = ? AND workspace_id = ? AND status != 'archived'", newParentId, wsId);
@@ -166,6 +174,8 @@ export async function moveGoal(id: string, newParentId: string | null, beforeId:
   );
   if (!changed) return false;
   await batch(order.map((sid, i) => ({ sql: "UPDATE projects SET order_idx = ? WHERE id = ? AND workspace_id = ?", args: [i, sid, wsId] })));
+  // 移したタスクと、子が減った元の親は動いた (lib/shelve.ts)
+  for (const moved of [id, self.parent_goal_id]) if (moved) await run(TOUCH_SQL, moved, wsId);
   return true;
 }
 export async function goalProgress(goalId: string, wsId: string) {
@@ -296,11 +306,11 @@ export async function setProjectStarted(
   }
 }
 
-/** 子を足した・移した先の親は一番下ではなくなるので、進行中を外す */
+/** 子を足した・移した先の親は一番下ではなくなるので、進行中を外し、しまってあれば戻す */
 export async function clearStartedOnParent(parentId: string | null, wsId: string) {
   if (!parentId) return;
   await run(
-    "UPDATE projects SET started_at = NULL, started_by = NULL, started_by_name = NULL, started_via = NULL WHERE id = ? AND workspace_id = ? AND started_at IS NOT NULL",
+    "UPDATE projects SET started_at = NULL, started_by = NULL, started_by_name = NULL, started_via = NULL, shelved_at = NULL WHERE id = ? AND workspace_id = ? AND (started_at IS NOT NULL OR shelved_at IS NOT NULL)",
     parentId, wsId
   );
 }

@@ -439,8 +439,8 @@ export type StalledItem = { id: string; name: string; parent_name: string | null
 export async function getAttention(): Promise<{ closable: ClosableItem[]; stalled: StalledItem[] }> {
   return (await api("/api/attention")) as { closable: ClosableItem[]; stalled: StalledItem[] };
 }
-/** keep_open = 「まだ」(現状が変わるまで閉じていい？に出さない) / ack_stall = 「確認した」(止まっているを消す) */
-export async function dismissAttention(id: string, action: "keep_open" | "ack_stall"): Promise<void> {
+/** keep_open = 「まだ」(現状が変わるまで閉じていい？に出さない) / ack_stall = 「確認した」(止まっているを消す) / unshelve = 「一覧に戻す」 */
+export async function dismissAttention(id: string, action: "keep_open" | "ack_stall" | "unshelve"): Promise<void> {
   await api("/api/attention", { method: "POST", body: JSON.stringify({ id, action }) });
   bundleCache.delete(id);
 }

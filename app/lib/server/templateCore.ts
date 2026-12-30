@@ -717,7 +717,7 @@ export async function applyTemplate(db: D1Database, wsId: string, tpl: Template,
   }
   stmts.push({ sql: "INSERT OR IGNORE INTO goal_members (goal_id, member_id, can_edit) VALUES (?, ?, 1)", args: [rootId, o.memberId] });
   // 親は一番下ではなくなるので進行中を外す (queries.ts clearStartedOnParent と同じ)
-  stmts.push({ sql: "UPDATE projects SET started_at = NULL, started_by = NULL, started_by_name = NULL, started_via = NULL WHERE id = ? AND workspace_id = ?", args: [o.parentId, wsId] });
+  stmts.push({ sql: "UPDATE projects SET started_at = NULL, started_by = NULL, started_by_name = NULL, started_via = NULL, shelved_at = NULL WHERE id = ? AND workspace_id = ?", args: [o.parentId, wsId] });
 
   for (let i = 0; i < stmts.length; i += 40) {
     const chunk = stmts.slice(i, i + 40);

@@ -27,6 +27,8 @@ import { Assignees } from "../../components/Assignees";
 import { boardPreview } from "../../lib/boardCache";
 import { useAutoRefresh } from "../../lib/useAutoRefresh";
 import { useRowFx } from "../../lib/useRowFx";
+import { isShelved } from "../../lib/shelve";
+import { ShelvedToggle } from "../../components/ShelvedToggle";
 
 const PLACEHOLDER = "ここをタップして、達成したいゴールを入力しましょう！";
 
@@ -51,6 +53,7 @@ export default function GoalDetail({ id }: { id: string }) {
   const [children, setChildren] = useState<Goal[]>([]);
   const [steps, setSteps] = useState<TaskStep[]>([]);
   const [showDoneChildren, setShowDoneChildren] = useState(false);
+  const [showShelved, setShowShelved] = useState(false);
   // 押した直後の手応え。完了にした子タスクは取り消し線で1秒ほど見せてから消え、開始した行は一瞬光る
   // (押した行がすぐ消えると「効いたのか・何を消したのか」が分からない。11/3 黒崎)
   const { fresh: recentlyDone, markDone, markStarted, rowClass: fxRowClass } = useRowFx();
@@ -575,9 +578,12 @@ export default function GoalDetail({ id }: { id: string }) {
             {children.length === 0 && editingChild === null ? (
               <div className="px-4 py-8 text-center text-[13px] text-[var(--muted-soft)]">まだタスクがありません</div>
             ) : (
-              <ul>{waitFirst(showDoneChildren ? children : children.filter((c) => !isHiddenDone(c)), (c) => aiRows.get(c.id)?.state === "wait").map(renderChildRow)}</ul>
+              <ul>{waitFirst(children.filter((c) => (showDoneChildren || !isHiddenDone(c)) && (showShelved || !isShelved(c))), (c) => aiRows.get(c.id)?.state === "wait").map(renderChildRow)}</ul>
             )}
             {/* 今押した分は上に取り消し線で残っているので、ここで出す/隠すのはそれ以外の完了 */}
+            {children.some(isShelved) && (
+              <ShelvedToggle count={children.filter(isShelved).length} open={showShelved} onToggle={() => setShowShelved((v) => !v)} className="px-4 border-t hover:bg-[var(--hover)]" style={{ borderColor: "var(--border)" }} />
+            )}
             {children.some(isHiddenDone) && (
               <button
                 type="button"

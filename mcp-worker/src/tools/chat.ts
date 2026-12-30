@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { inheritedResources } from "../../../app/lib/server/resourcesCore";
 import { resolveMentionedMembers } from "../../../app/lib/server/mentions";
+import { TOUCH_SQL } from "../../../app/lib/shelve";
 import { ToolDef, assertGoalInScope, assertOwnMessage, goalWatcherEmails, notifyPush, nowIso, recordRecipients, uid } from "../lib";
 
 export const chatTools: Record<string, ToolDef> = {
@@ -34,6 +35,7 @@ export const chatTools: Record<string, ToolDef> = {
       )
         .bind(id, args.goalId, author, authorEmail, args.body, nowIso(), wsId)
         .run();
+      await env.DB.prepare(TOUCH_SQL).bind(args.goalId, wsId).run();
       // @name mentions -> notify only the mentioned person (mirrors the app's
       // queries.ts sendMessage — comments no longer broadcast to everyone with
       // goal access, longest name first so a shorter name can't shadow-match).

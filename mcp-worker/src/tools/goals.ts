@@ -5,6 +5,7 @@ import { kataForGoal, kataNote, templateIdForGoal } from "../kata";
 import { exportTemplate } from "../../../app/lib/server/templateCore";
 import { COMPLETION_CRITERIA_DOC, CURRENT_STATE_DOC } from "../instructions";
 import { CLEAR_STALL_SET } from "../../../app/lib/stall";
+import { TOUCH_SQL, UNSHELVE_SET, unshelveIfChanged } from "../../../app/lib/shelve";
 import { inheritedResources, FILES_NOTE } from "../../../app/lib/server/resourcesCore";
 import { criteriaProblem, stateProblem, resultProblem, matchCriteriaLine, numberedCriteria, CONFIRM_NOTE } from "../../../app/lib/server/qualityCore";
 import type { Env } from "../env";
@@ -93,17 +94,22 @@ function findMember(members: MemberRow[], raw: string): MemberRow | string {
     : `担当「${raw}」が見つかりません。メンバー: ${members.map((m) => m.name).join("、")}`;
 }
 
+// しまっていない行 (ほとんど) には shelved_at を付けない
+const dropEmptyShelved = <T extends { shelved_at: string | null }>({ shelved_at, ...r }: T) => (shelved_at ? { ...r, shelved_at } : r);
+
 export const goalsTools: Record<string, ToolDef> = {
   list_goals: {
     description:
       "目標とタスクの一覧。未完了だけを、完了の基準と現状つきで返すので、会社の今の状態はこの1回で分かる" +
       ` (${LIST_DETAIL_ROWS}件を超えると名前だけ。そのときは goalId で、見たい目標の下だけに絞る)。` +
       "comments と files は件数で、0 の仕事はこれ以上読む物が無いので開かなくてよい。" +
-      "名前や中身で探すときは query。終わった仕事も見るときは include_done: true。続きは offset。",
+      "名前や中身で探すときは query。終わった仕事も見るときは include_done: true。続きは offset。" +
+      "長く動かず一覧からしまった仕事 (shelved_at が付く) は、query で探すか include_shelved: true で返る。目標の行の shelved_children がその件数で、付いていたら、似たタスクを足す前に見る。",
     schema: z.object({
       goalId: z.string().min(1).optional().describe("この目標と、その下だけに絞る"),
       query: z.string().max(200).optional().describe("名前・完了の基準・現状に含まれる言葉"),
       include_done: z.boolean().optional().describe("true で完了済みも返す (既定 false)"),
+      include_shelved: z.boolean().optional().describe("true で、一覧からしまった仕事も返す (既定 false)"),
       limit: z.number().int().min(1).max(500).optional().describe("Max rows, default 100"),
       offset: z.number().int().min(0).optional().describe("Rows to skip, default 0"),
     }),
@@ -120,18 +126,21 @@ export const goalsTools: Record<string, ToolDef> = {
       // 完了した目標を goalId で指したときも、その目標自身は返す
       if (!args.include_done) { where.push(`(status != 'done'${args.goalId ? " OR id = ?" : ""})`); if (args.goalId) binds.push(args.goalId); }
       const q = args.query?.trim().replace(/[A-Z]/g, (c: string) => c.toLowerCase()); // SQLite の lower() は A〜Z だけを小文字にする
+      if (!q && !args.include_shelved) { where.push(`(shelved_at IS NULL${args.goalId ? " OR id = ?" : ""})`); if (args.goalId) binds.push(args.goalId); }
       if (q) {
         // LIKE は D1 だと 50 バイト (日本語で約16字) を超えると落ちるので instr で探す
         where.push("instr(lower(COALESCE(name, '') || char(10) || COALESCE(completion_criteria, '') || char(10) || COALESCE(current_state, '')), ?) > 0");
         binds.push(q);
       }
-      const { results } = await env.DB.prepare(
+      const { results: rows } = await env.DB.prepare(
         `${roots ? SUBTREE_CTE : ""}
-         SELECT ${GOAL_LIST_COLUMNS},
+         SELECT ${GOAL_LIST_COLUMNS}, shelved_at,
+                (SELECT COUNT(*) FROM projects k WHERE k.workspace_id = projects.workspace_id AND k.parent_goal_id = projects.id AND k.shelved_at IS NOT NULL) AS shelved_children,
                 (SELECT COUNT(*) FROM chat_messages c WHERE c.goal_id = projects.id) AS comments,
                 (SELECT COUNT(*) FROM resources r WHERE r.goal_id = projects.id) AS files
            FROM projects WHERE ${where.join(" AND ")} ORDER BY order_idx, created_at LIMIT ? OFFSET ?`
-      ).bind(...(roots ? [wsId, JSON.stringify(roots)] : []), ...binds, args.limit ?? 100, args.offset ?? 0).all<{ id: string }>();
+      ).bind(...(roots ? [wsId, JSON.stringify(roots)] : []), ...binds, args.limit ?? 100, args.offset ?? 0).all<{ id: string; shelved_at: string | null; shelved_children: number }>();
+      const results = rows.map(({ shelved_children, ...r }) => ({ ...dropEmptyShelved(r), ...(shelved_children ? { shelved_children } : {}) }));
       if (!results.length || results.length > LIST_DETAIL_ROWS) return results;
       const { results: texts } = await env.DB.prepare(
         "SELECT id, completion_criteria, current_state FROM projects WHERE workspace_id = ? AND id IN (SELECT value FROM json_each(?))"
@@ -176,6 +185,7 @@ export const goalsTools: Record<string, ToolDef> = {
         current_state_is_stale: p.stale,
         ...(steps.length ? { steps } : {}),
         ...((row as { stalled_at?: string | null }).stalled_at ? { stalled_note_for_ai: "このタスクは進行中のまま24時間以上動かず止まっていた (stalled_note)。続けるなら start_task、終わっているなら complete_subtask、やめるなら update_goal で archived。どれかをすると印は消える" } : {}),
+        ...((row as { shelved_at?: string | null }).shelved_at ? { shelved_note_for_ai: "このタスクは長く動かず、一覧からしまってある (消えてはいない)。start_task か現状の更新・コメントで一覧に戻る。もう要らないなら update_goal で archived" } : {}),
         ...(kata ? { kata, kata_note: kataNote(kata, "get") } : {}),
         ...(precedents.length ? { precedents, precedents_note: PRECEDENTS_NOTE } : {}),
       };
@@ -323,6 +333,13 @@ export const goalsTools: Record<string, ToolDef> = {
         fields.push("stalled_at = CASE WHEN current_state IS NOT ? THEN NULL ELSE stalled_at END", "stalled_note = CASE WHEN current_state IS NOT ? THEN NULL ELSE stalled_note END");
         binds.push(args.current_state, args.current_state);
       }
+      // 名前・期限・基準・現状・状態を変えた = 動いたので、しまってあれば一覧に戻す
+      const moved = (["name", "deadline", "completion_criteria", "current_state", "status"] as const).filter((k) => args[k] !== undefined);
+      if (moved.length) {
+        const values = moved.map((k) => args[k]);
+        fields.push(unshelveIfChanged(moved));
+        binds.push(...values, ...values);
+      }
       if (args.completion_criteria !== undefined) {
         fields.push("criteria_updated_at = CASE WHEN completion_criteria IS NOT ? THEN ? ELSE criteria_updated_at END");
         binds.push(args.completion_criteria, nowIso());
@@ -385,7 +402,7 @@ export const goalsTools: Record<string, ToolDef> = {
       if (auth.scopeRoots && !newParentId) throw new Error("scoped session: parentId is required (must stay inside your assigned goals)");
       if (newParentId) await assertGoalInScope(env, auth, newParentId);
       if (newParentId) await assertCanEdit(env, wsId, auth, newParentId);
-      const self = await env.DB.prepare("SELECT id FROM projects WHERE id = ? AND workspace_id = ?").bind(id, wsId).first();
+      const self = await env.DB.prepare("SELECT id, parent_goal_id FROM projects WHERE id = ? AND workspace_id = ?").bind(id, wsId).first<{ id: string; parent_goal_id: string | null }>();
       if (!self) throw new Error(`goal not found: ${id}`);
       if (newParentId) {
         const dest = await env.DB.prepare("SELECT id FROM projects WHERE id = ? AND workspace_id = ? AND status != 'archived'").bind(newParentId, wsId).first();
@@ -434,6 +451,8 @@ export const goalsTools: Record<string, ToolDef> = {
           env.DB.prepare("UPDATE projects SET order_idx = ? WHERE id = ? AND workspace_id = ?").bind(i, sid, wsId)
         ));
       }
+      // 移したタスクと、子が減った元の親は動いた (app/lib/shelve.ts)
+      for (const x of [id, self.parent_goal_id]) if (x) await env.DB.prepare(TOUCH_SQL).bind(x, wsId).run();
       return env.DB.prepare("SELECT id, name, parent_goal_id, order_idx FROM projects WHERE id = ? AND workspace_id = ?").bind(id, wsId).first();
     },
   },
@@ -446,16 +465,16 @@ export const goalsTools: Record<string, ToolDef> = {
   // created that way was invisible in the app. Fixed to match what the UI
   // actually shows.
   list_subtasks: {
-    description: "List subtasks (child goals) under a goal, ordered by order_idx.",
+    description: "List subtasks (child goals) under a goal, ordered by order_idx. 長く動かず一覧からしまったものには shelved_at が付く。",
     schema: z.object({ goalId: z.string().min(1).describe("Goal (project) id") }),
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.goalId);
       const { results } = await env.DB.prepare(
-        `SELECT ${GOAL_LIST_COLUMNS} FROM projects WHERE parent_goal_id = ? AND status != 'archived' AND workspace_id = ? ORDER BY order_idx`
+        `SELECT ${GOAL_LIST_COLUMNS}, shelved_at FROM projects WHERE parent_goal_id = ? AND status != 'archived' AND workspace_id = ? ORDER BY order_idx`
       )
         .bind(args.goalId, wsId)
-        .all();
-      return results;
+        .all<{ shelved_at: string | null }>();
+      return results.map(dropEmptyShelved);
     },
   },
 
@@ -488,6 +507,14 @@ export const goalsTools: Record<string, ToolDef> = {
       const closesLine = closesOrThrow(goal.completion_criteria, args.closes, args.goalId);
       { const p = criteriaProblem(args.completion_criteria); if (p) throw new Error(p); }
       { const p = stateProblem(args.current_state); if (p) throw new Error(p); }
+      // 同じ名前のタスクが一覧からしまってあったら、二重に作らず戻す
+      const kept = await env.DB.prepare("SELECT id FROM projects WHERE workspace_id = ? AND parent_goal_id = ? AND TRIM(name) = ? AND status = 'active' AND shelved_at IS NOT NULL LIMIT 1")
+        .bind(wsId, args.goalId, args.text.trim()).first<{ id: string }>();
+      if (kept) {
+        await env.DB.prepare(TOUCH_SQL).bind(kept.id, wsId).run();
+        const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND workspace_id = ?").bind(kept.id, wsId).first();
+        return { ...(row as object), already: true, note: "前からあるタスク。長く動かず一覧からしまってあったので、新しく作らずに戻した。完了の基準・現状は前のまま。変えるなら update_goal、今から始めるなら start_task を呼ぶ" };
+      }
       const id = uid();
       const created = nowIso();
       const max = await env.DB.prepare(
@@ -607,6 +634,10 @@ export const goalsTools: Record<string, ToolDef> = {
             WHERE id = ? AND workspace_id = ? AND substr(COALESCE(current_state, ''), 1, length(?)) != ?`
         ).bind(note, note, at, args.goalId, wsId, note, note));
       }
+      // 同じ名前のタスクがしまってあったら、足さずに一覧へ戻す
+      for (const k of rows) {
+        sql.push(env.DB.prepare(`UPDATE projects SET ${UNSHELVE_SET} WHERE workspace_id = ? AND parent_goal_id = ? AND TRIM(name) = ? AND shelved_at IS NOT NULL`).bind(wsId, args.goalId, k.name));
+      }
       await env.DB.batch(sql);
       await clearStartedOnParent(env, wsId, args.goalId);
 
@@ -719,7 +750,7 @@ export const goalsTools: Record<string, ToolDef> = {
           env.DB.prepare("INSERT INTO task_steps (id, task_id, workspace_id, text, order_idx, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
             .bind(uid(), args.taskId, wsId, text.trim(), idx++, now, who?.name ?? null)
         ),
-        env.DB.prepare(`UPDATE projects SET ${CLEAR_STALL_SET} WHERE id = ? AND workspace_id = ? AND stalled_at IS NOT NULL`).bind(args.taskId, wsId),
+        env.DB.prepare(`UPDATE projects SET ${CLEAR_STALL_SET} WHERE id = ? AND workspace_id = ? AND (stalled_at IS NOT NULL OR shelved_at IS NOT NULL)`).bind(args.taskId, wsId),
       ]);
       const steps = await listTaskSteps(env, wsId, args.taskId);
       return { task_id: args.taskId, steps, note: "手を動かす前に start_task でこのタスクを進行中にする。手順が1つ終わるたびに check_step。" };
@@ -742,7 +773,7 @@ export const goalsTools: Record<string, ToolDef> = {
       const now = nowIso();
       await env.DB.batch([
         env.DB.prepare("UPDATE task_steps SET done_at = ? WHERE id = ? AND workspace_id = ?").bind(args.done === false ? null : now, args.id, wsId),
-        env.DB.prepare(`UPDATE projects SET ${CLEAR_STALL_SET} WHERE id = ? AND workspace_id = ? AND stalled_at IS NOT NULL`).bind(s.task_id, wsId),
+        env.DB.prepare(`UPDATE projects SET ${CLEAR_STALL_SET} WHERE id = ? AND workspace_id = ? AND (stalled_at IS NOT NULL OR shelved_at IS NOT NULL)`).bind(s.task_id, wsId),
       ]);
       const steps = await listTaskSteps(env, wsId, s.task_id);
       const open = steps.filter((x) => !x.done_at);

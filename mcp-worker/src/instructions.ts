@@ -66,7 +66,7 @@ export const INSTRUCTIONS = `「こつこつ」は、会社の仕事を 目標 �
 ## 聞かれたことに答える
 - 仕事の中身: list_goals を1回。名前や言葉で探すときは query。足りない時だけ get_goal で1件を開く
 - 「どうなってる」「俺の番は」: status_report。何のタスクか・今どうか・何を決めてほしいかを1件1〜3行で
-- 「今日なにする」: list_today と list_my_tasks
+- 「今日なにする」: list_today と list_my_tasks。customer_idle (止まっているお客様の仕事) と look_today (見る日が来た物) があれば先に出す
 
 ## 前からあるタスクを進める
 - get_goal で完了の基準と現状を読む。comments が 1 件以上なら list_comments も読む (人からの方針の変更はそこに来る)

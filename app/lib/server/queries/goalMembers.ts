@@ -2,6 +2,7 @@ import "server-only";
 import { listGoals, goalStatusClause, type GoalListMode, type GoalScope } from "./goals";
 import { createNotification } from "./notifications";
 import { all, first, run, uid } from "../db";
+import { UNSHELVE_SET } from "../../shelve";
 
 // ---------------- goal members (assignment + per-goal edit permission) ----------------
 export async function listGoalMembers(goalId: string, wsId: string) {
@@ -101,6 +102,8 @@ export async function assignGoalMember(goalId: string, memberId: string, canEdit
     "INSERT OR IGNORE INTO goal_members (goal_id, member_id, can_edit) VALUES (?,?,?)",
     goalId, memberId, canEdit ? 1 : 0
   );
+  // しまってあるタスクを振ったら、振られた人の一覧に出るように戻す
+  await run(`UPDATE projects SET ${UNSHELVE_SET} WHERE id = ?`, goalId);
   if (notify) {
     await createNotification({ kind: "mention", title: "アサインされました", body: `${pair.member ?? "メンバー"} が「${pair.goal ?? "タスク"}」にアサインされました`, goal_id: goalId });
   }

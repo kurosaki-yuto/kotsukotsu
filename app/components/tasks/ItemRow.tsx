@@ -5,6 +5,7 @@ import { useState } from "react";
 import { prefetchGoalBundle, warmGoalBundle, type GoalMember } from "../../lib/addness";
 import { Avatar } from "../Assignees";
 import { InProgressBadge, StartButton, TaskCheck } from "../InProgress";
+import { ShelvedToggle } from "../ShelvedToggle";
 import { LINE, NAVY, pickHolder, type ItemNode, type DropPos, type DropHint, type ChildStats } from "./tree";
 
 // ---------- holder avatar: ONE account icon per row, + how many others ----------
@@ -165,6 +166,9 @@ export function ItemRow({
   stats,
   doneShown,
   onToggleDoneChildren,
+  shelved,
+  shelvedShown,
+  onToggleShelved,
   collapsed,
   canEdit,
   operableIds,
@@ -194,6 +198,9 @@ export function ItemRow({
   stats: Map<string, ChildStats>; // 子タスクの 完了/全体。完了を隠していても件数は出す
   doneShown: Set<string>; // この行の完了した子を今出しているか
   onToggleDoneChildren: (id: string) => void;
+  shelved: Map<string, number>; // この行の下で、一覧からしまったタスクの数
+  shelvedShown: Set<string>; // この行の、しまったタスクを今出しているか
+  onToggleShelved: (id: string) => void;
   collapsed: Set<string>;
   canEdit: boolean; // can mutate the tree (admin / scoped editor); read-only members hide actions
   operableIds: Set<string> | null; // null = full view; otherwise only these ids are interactive (rest = read-only context)
@@ -219,9 +226,10 @@ export function ItemRow({
   const mine = members[node.id] ?? [];
   const stat = stats.get(node.id);
   const isRoot = depth === 0;
-  const hasChildren = node.children.length > 0;
+  const shelvedCount = shelved.get(node.id) ?? 0;
+  const hasChildren = node.children.length > 0 || shelvedCount > 0;
   // 未完了の子を持つ = 親。進行中は一番下の小タスクにだけ付けるので、親には開始も印も出さない
-  const isParentRow = node.children.some((c) => c.status === "active");
+  const isParentRow = shelvedCount > 0 || node.children.some((c) => c.status === "active");
   const isCollapsed = collapsed.has(node.id);
   // context row: shown only to convey where an assigned item connects (ancestor
   // chain). Read-only — no checkbox, no open, no actions; just a muted label.
@@ -438,6 +446,9 @@ export function ItemRow({
           stats={stats}
           doneShown={doneShown}
           onToggleDoneChildren={onToggleDoneChildren}
+          shelved={shelved}
+          shelvedShown={shelvedShown}
+          onToggleShelved={onToggleShelved}
           collapsed={collapsed}
           canEdit={canEdit}
           operableIds={operableIds}
@@ -460,6 +471,9 @@ export function ItemRow({
           onDropRow={onDropRow}
         />
       ))}
+      {!isCollapsed && shelvedCount > 0 && (
+        <ShelvedToggle count={shelvedCount} open={shelvedShown.has(node.id)} onToggle={() => onToggleShelved(node.id)} style={{ paddingLeft: (depth + 1) * indent }} />
+      )}
     </>
   );
 }

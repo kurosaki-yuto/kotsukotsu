@@ -1,6 +1,7 @@
 // タスク画面のツリーを組む純粋な関数と、行の見た目の定数。画面 (app/page.tsx) と行 (ItemRow) で共有する。
 import { useEffect, useState } from "react";
 import type { Goal } from "../../lib/db";
+import { isShelved } from "../../lib/shelve";
 import type { GoalMember } from "../../lib/addness";
 
 export type ItemNode = Goal & { children: ItemNode[] };
@@ -47,6 +48,13 @@ export function countChildren(items: Goal[]): Map<string, ChildStats> {
     if (it.status === "done") s.done += 1;
     m.set(p, s);
   }
+  return m;
+}
+
+// しまったタスク (lib/shelve.ts) の数を親ごとに数える
+export function countShelved(items: Goal[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const it of items) if (it.parent_goal_id && isShelved(it)) m.set(it.parent_goal_id, (m.get(it.parent_goal_id) ?? 0) + 1);
   return m;
 }
 

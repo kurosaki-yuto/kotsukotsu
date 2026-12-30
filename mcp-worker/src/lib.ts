@@ -8,7 +8,7 @@ import { Env } from "./env";
 export async function clearStartedOnParent(env: Env, wsId: string, parentId: string | null): Promise<void> {
   if (!parentId) return;
   await env.DB.prepare(
-    "UPDATE projects SET started_at = NULL, started_by = NULL, started_by_name = NULL, started_via = NULL WHERE id = ? AND workspace_id = ? AND started_at IS NOT NULL"
+    "UPDATE projects SET started_at = NULL, started_by = NULL, started_by_name = NULL, started_via = NULL, shelved_at = NULL WHERE id = ? AND workspace_id = ? AND (started_at IS NOT NULL OR shelved_at IS NOT NULL)"
   ).bind(parentId, wsId).run();
 }
 

@@ -77,7 +77,7 @@ export async function statusReport(env: Env, wsId: string, auth: McpAuth, who: s
 
   const [turnRows, stalledRows, overdueRows, stateDone, stepsDone, kidsDone] = await Promise.all([
     run(env, `${s.cte} SELECT ${COLS} ${from} WHERE ${base} AND p.current_state LIKE '%ボール%'`, s.binds),
-    run(env, `${s.cte} SELECT ${COLS} ${from} WHERE ${base} AND p.stalled_at IS NOT NULL ORDER BY p.stalled_at DESC`, s.binds),
+    run(env, `${s.cte} SELECT ${COLS} ${from} WHERE ${base} AND p.stalled_at IS NOT NULL AND p.shelved_at IS NULL ORDER BY p.stalled_at DESC`, s.binds),
     run(env, `${s.cte} SELECT ${COLS} ${from} WHERE ${base} AND length(p.deadline) >= 10 AND substr(p.deadline, 1, 10) < ?${s.binds.length + 1} ORDER BY p.deadline`, [...s.binds, today]),
     run(env, `${s.cte} SELECT ${COLS} ${from} WHERE ${base} AND ${openKids} = 0 AND p.current_state NOT LIKE '%FAIL%' AND (${DONE_WORDS.map((_, i) => `p.current_state LIKE ?${s.binds.length + 1 + i}`).join(" OR ")})`, [...s.binds, ...DONE_WORDS]),
     run(env, `${s.cte} SELECT ${COLS}, ${steps} AS n ${from} WHERE ${base} AND ${steps} > 0 AND ${openSteps} = 0 AND ${openKids} = 0`, s.binds),

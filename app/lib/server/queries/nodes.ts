@@ -3,6 +3,7 @@ import { createNotification } from "./notifications";
 import { computeStreak } from "./misc";
 import { cascadeGoalDone, cascadeNodeDone } from "./goals";
 import { all, first, run, batch, uid, nowIso } from "../db";
+import { TOUCH_SQL } from "../../shelve";
 
 // ---------------- nodes (subtasks) ----------------
 export async function listProjectNodes(projectId: string, wsId: string) {
@@ -74,7 +75,7 @@ export async function toggleNodeComplete(id: string, completed: boolean, wsId: s
       await createNotification({ kind: "streak", title: "大ゴール達成", body: `「${node.gname ?? "ゴール"}」のタスクをすべて完了しました`, goal_id: node.project_id });
     } else {
       // reopen if it was marked done
-      await run("UPDATE projects SET status = 'active', completed_at = NULL WHERE id = ? AND status = 'done' AND workspace_id = ?", node.project_id, wsId);
+      await run("UPDATE projects SET status = 'active', completed_at = NULL, touched_at = ? WHERE id = ? AND status = 'done' AND workspace_id = ?", nowIso(), node.project_id, wsId);
     }
   }
   const s = await computeStreak(wsId);
@@ -154,6 +155,7 @@ export async function setToday(id: string, date: string | null, wsId: string) {
   const asGoal = await first<{ id: string }>("SELECT id FROM projects WHERE id = ? AND workspace_id = ?", id, wsId);
   if (asGoal) {
     await run("UPDATE projects SET today_date = ? WHERE id = ? AND workspace_id = ?", date, id, wsId);
+    if (date) await run(TOUCH_SQL, id, wsId);
     return;
   }
   await run("UPDATE nodes SET today_date = ? WHERE id = ? AND workspace_id = ?", date, id, wsId);

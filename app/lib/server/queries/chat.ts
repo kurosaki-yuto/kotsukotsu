@@ -3,6 +3,7 @@ import { listMembers } from "./members";
 import { createNotification, goalNotificationRecipientEmails } from "./notifications";
 import { all, first, run, uid, nowIso } from "../db";
 import { resolveMentionedMembers } from "../mentions";
+import { TOUCH_SQL } from "../../shelve";
 
 // ---------------- chat ----------------
 export async function listMessages(goalId: string, wsId: string) {
@@ -27,6 +28,7 @@ export async function sendMessage(goalId: string, body: string, wsId: string, ro
     "INSERT INTO chat_messages (id, goal_id, role, author, author_email, body, workspace_id) VALUES (?,?,?,?,?,?,?)",
     id, goalId, role, author, authorEmail?.toLowerCase().trim() || null, body, wsId
   );
+  await run(TOUCH_SQL, goalId, wsId);
   const mentioned = await resolveMentions(wsId, body);
   const me = authorEmail?.toLowerCase().trim() || null;
   const mentionedEmails = new Set(

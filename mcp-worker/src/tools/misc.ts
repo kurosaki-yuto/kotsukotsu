@@ -1,6 +1,7 @@
 // MCP ツール (misc)。index.ts の tools から切り出し。
 import { z } from "zod";
 import { safeContentType } from "../../../app/lib/server/filesCore";
+import { TOUCH_SQL } from "../../../app/lib/shelve";
 import { MAX_FILE_BYTES, SUBTREE_CTE, ToolDef, assertCanEdit, assertGoalInScope, decodeBase64, nowIso, reachableWorkspaces, recordRecipients, safeFileName, uid } from "../lib";
 
 export const miscTools: Record<string, ToolDef> = {
@@ -53,6 +54,7 @@ export const miscTools: Record<string, ToolDef> = {
       )
         .bind(uid(), args.goalId, author, auth.actor?.email?.toLowerCase().trim() ?? null, chatBody, nowIso(), wsId)
         .run();
+      await env.DB.prepare(TOUCH_SQL).bind(args.goalId, wsId).run();
       const fileNotifId = uid();
       await env.DB.prepare(
         "INSERT INTO notifications (id, kind, title, body, goal_id, created_at, workspace_id) VALUES (?, 'info', ?, ?, ?, ?, ?)"

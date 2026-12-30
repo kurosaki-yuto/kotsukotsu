@@ -1,6 +1,7 @@
 // MCP ツール (today)。index.ts の tools から切り出し。
 import { z } from "zod";
 import { ballRank, ballText, personKeys } from "../../../app/lib/ball";
+import { listIdleTasks, localDay, nextLookDate, parseShelveRule, TOUCH_SQL } from "../../../app/lib/shelve";
 import { workspaceToday } from "../today";
 import type { Env } from "../env";
 import { McpAuth, SUBTREE_CTE, ToolCtx, ToolDef, assertCanEdit, assertGoalInScope, assertNodeInScope, authForWorkspace, nowIso, reachableWorkspaces, resolveWho } from "../lib";
@@ -77,7 +78,7 @@ async function myTasksIn(env: Env, wsId: string, auth: McpAuth, who: string, lim
       FROM projects p
       LEFT JOIN projects par ON par.id = p.parent_goal_id
      WHERE p.workspace_id = ?3
-       AND p.status NOT IN ('done', 'archived') AND p.archived_at IS NULL
+       AND p.status NOT IN ('done', 'archived') AND p.archived_at IS NULL AND p.shelved_at IS NULL
        AND EXISTS (SELECT 1 FROM goal_members gm JOIN members m ON m.id = gm.member_id
                     WHERE gm.goal_id = p.id AND m.workspace_id = ?3 AND lower(m.email) = lower(?4))
        AND NOT EXISTS (SELECT 1 FROM projects c
@@ -91,6 +92,59 @@ async function myTasksIn(env: Env, wsId: string, auth: McpAuth, who: string, lim
   if (scoped) binds.push(JSON.stringify(auth.scopeRoots));
   const rows = ((await env.DB.prepare(sql).bind(...binds).all()).results ?? []) as MyTaskRow[];
   return { today, member: memberName, email, rows };
+}
+
+const PICKED_MAX = 5;
+type Picked = { id: string; text: string; parent_name: string | null };
+
+/**
+ * 今日に入っていなくても、今日の話に出す物。しまう決まり (workspaces.shelve_rule) のある会社だけ。
+ * - look_today: 現状に書いた「次に見る日」「判定日」が来て、その日からまだ動いていない物。ただの文字だったので、日が来ても誰も呼ばれなかった
+ * - customer_idle: お客様の仕事で、こちらが動く番のまま止まっている物。一覧からしまわない代わりに、ここで先に出す (app/lib/shelve.ts)
+ * 見える範囲の中で、本人の担当か、担当がいない物だけ。
+ */
+async function pickedForToday(env: Env, wsId: string, auth: McpAuth, today: string, skip: Set<string>) {
+  const scoped = !!auth.scopeRoots;
+  const email = auth.actor?.email?.trim() ?? "";
+  const ws = await env.DB.prepare("SELECT shelve_rule, coalesce(nullif(trim(timezone), ''), 'Asia/Tokyo') AS tz FROM workspaces WHERE id = ?").bind(wsId)
+    .first<{ shelve_rule: string | null; tz: string }>();
+  const rule = parseShelveRule(ws?.shelve_rule);
+  if (!ws || !rule) return null;
+  const [dated, idle] = await Promise.all([
+    env.DB.prepare(
+      `SELECT p.id, p.name, p.current_state, coalesce(p.state_updated_at, p.created_at) AS moved_at, par.name AS parent_name, p.parent_goal_id AS parent_id
+         FROM projects p LEFT JOIN projects par ON par.id = p.parent_goal_id
+        WHERE p.workspace_id = ? AND p.status = 'active' AND p.archived_at IS NULL AND p.shelved_at IS NULL
+          AND (p.current_state LIKE '%次に見る日%' OR p.current_state LIKE '%判定日%')`
+    ).bind(wsId).all<{ id: string; name: string; current_state: string; moved_at: string; parent_name: string | null; parent_id: string | null }>(),
+    listIdleTasks(env.DB as never, wsId, rule, new Date(), ws.tz),
+  ]);
+  const look = (dated.results ?? []).flatMap((r) => {
+    const look_date = nextLookDate(r.current_state);
+    // 見る日の当日か後に現状が書き直されていれば、もう見た
+    return look_date && look_date <= today && localDay(new Date(r.moved_at), ws.tz) < look_date ? [{ ...r, look_date }] : [];
+  }).sort((a, b) => a.look_date.localeCompare(b.look_date));
+  const customer = idle.filter((r) => r.customer);
+  const ids = [...new Set([...look, ...customer].map((r) => r.id))];
+  if (!ids.length) return null;
+  const { results: mine } = await env.DB.prepare(
+    `${scoped ? SUBTREE_CTE : ""}
+     SELECT p.id, ${scoped ? "p.parent_goal_id IN (SELECT id FROM sub)" : "1"} AS parent_seen FROM projects p
+      WHERE p.workspace_id = ? AND p.id IN (SELECT value FROM json_each(?))
+        ${scoped ? "AND p.id IN (SELECT id FROM sub)" : ""}
+        ${email ? `AND (NOT EXISTS (SELECT 1 FROM goal_members g WHERE g.goal_id = p.id)
+             OR EXISTS (SELECT 1 FROM goal_members g JOIN members m ON m.id = g.member_id
+                         WHERE g.goal_id = p.id AND m.workspace_id = p.workspace_id AND lower(m.email) = lower(?)))` : ""}`
+  ).bind(...(scoped ? [wsId, JSON.stringify(auth.scopeRoots)] : []), wsId, JSON.stringify(ids), ...(email ? [email] : []))
+    .all<{ id: string; parent_seen: number }>();
+  const seen = new Map((mine ?? []).map((r) => [r.id, !!r.parent_seen]));
+  const take = <T extends { id: string; name: string; parent_name: string | null }>(rows: T[], extra: (r: T) => object) => {
+    const all = rows.filter((r) => seen.has(r.id) && !skip.has(r.id));
+    const list = all.slice(0, PICKED_MAX).map((r): Picked & object => ({ id: r.id, text: r.name, parent_name: seen.get(r.id) ? r.parent_name : null, ...extra(r) }));
+    for (const r of list) skip.add(r.id);
+    return { list, count: all.length };
+  };
+  return { look: take(look, (r) => ({ look_date: r.look_date })), customer: take(customer, (r) => ({ last_moved: localDay(new Date(r.moved_at), ws.tz) })) };
 }
 
 type TodayItem = { id: string; status?: string; completed_at?: string | null };
@@ -109,7 +163,7 @@ async function besidesToday(env: Env, wsId: string, auth: McpAuth, today: string
   const { results } = await env.DB.prepare(
     `${scoped ? SUBTREE_CTE : ""}
      SELECT p.id, p.name AS text, p.today_date, p.deadline FROM projects p
-      WHERE p.workspace_id = ? AND p.today_date < ? AND p.status NOT IN ('done', 'archived') AND p.archived_at IS NULL
+      WHERE p.workspace_id = ? AND p.today_date < ? AND p.status NOT IN ('done', 'archived') AND p.archived_at IS NULL AND p.shelved_at IS NULL
         ${scoped ? "AND p.id IN (SELECT id FROM sub)" : ""}
         ${email ? `AND (NOT EXISTS (SELECT 1 FROM goal_members g WHERE g.goal_id = p.id)
              OR EXISTS (SELECT 1 FROM goal_members g JOIN members m ON m.id = g.member_id
@@ -120,6 +174,7 @@ async function besidesToday(env: Env, wsId: string, auth: McpAuth, today: string
   const carriedAll = results ?? [];
   const carried = carriedAll.slice(0, CARRIED_MAX);
   const shown = new Set([...items, ...carried].map((r) => r.id));
+  const picked = await pickedForToday(env, wsId, auth, today, shown);
   const openAll = email
     ? (await myTasksIn(env, wsId, auth, "", OPEN_MAX + 1 + shown.size, 0)).rows.filter((r) => !shown.has(r.id))
     : [];
@@ -129,12 +184,17 @@ async function besidesToday(env: Env, wsId: string, auth: McpAuth, today: string
   return {
     carried_over: carried,
     carried_over_has_more: carriedAll.length > CARRIED_MAX,
+    ...(picked?.customer.list.length ? { customer_idle: picked.customer.list, customer_idle_count: picked.customer.count } : {}),
+    ...(picked?.look.list.length ? { look_today: picked.look.list, look_today_count: picked.look.count } : {}),
     my_open: open,
     my_open_has_more: openAll.length > OPEN_MAX,
-    ...(email && nothingLeft && (carried.length || open.length)
+    ...(email && nothingLeft && (carried.length || open.length || picked?.look.list.length || picked?.customer.list.length)
       ? {
           next_action:
-            "今日に入れた未完了のタスクは無い。carried_over と my_open を本人に見せ、終わった物と今日やる物を聞く。" +
+            "今日に入れた未完了のタスクは無い。" +
+            (picked?.customer.list.length ? "customer_idle (お客様の仕事で止まっている物) を先に、" : "") +
+            (picked?.look.list.length ? "look_today (見る日が来た物) も、" : "") +
+            "carried_over と my_open を本人に見せ、終わった物と今日やる物を聞く。" +
             "終わった物は complete_subtask、今日やる物は set_today、途中まで進んだ物は update_goal の current_state で記録する。",
         }
       : {}),
@@ -192,6 +252,7 @@ export const todayTools: Record<string, ToolDef> = {
       "か \"node\" (旧アウトライナーの行)。済みかどうかは status='done' / completed_at で分かる。" +
       "今日を見たときは、前の日に入れたまま未完了の分 (carried_over・最大10件。本人の担当と、担当がいない物) と、" +
       "今日に入っていない本人の担当タスク (my_open・期限切れ→進行中→期限が近い順に最大5件) も返す。" +
+      "look_today は現状に書いた「次に見る日」「判定日」が来た物、customer_idle はお客様の仕事で止まっている物 (古い順に最大5件、件数は _count)。あれば先に本人へ出す。" +
       "それより多いときは carried_over_has_more / my_open_has_more が true (残りは list_my_tasks で見られる)。",
     schema: z.object({
       date: z.string().optional().describe("YYYY-MM-DD。省略時はワークスペースのタイムゾーンでの今日"),
@@ -244,6 +305,7 @@ export const todayTools: Record<string, ToolDef> = {
   list_my_tasks: {
     description:
       "自分が担当している未完了のタスク (未完了の子を持たない一番下のもの) を、優先の順で返す。" +
+      "長く動かず一覧からしまったものは返さない (list_goals の include_shelved で見られる)。" +
       "順番: 今日に入れたもの → 期限切れ・今日まで → 進行中 → 期限が3日以内 → その他。各行の why がどれに当たるか。" +
       "completion_criteria / current_state は先頭300字。" +
       "他のメンバーの分は member に名前 (姓だけ・スペース抜きでも可) かメールを渡す。1回に返すのは1人分。" +
@@ -349,6 +411,7 @@ export const todayTools: Record<string, ToolDef> = {
         await assertCanEdit(env, wsId, auth, id);
         await env.DB.prepare("UPDATE projects SET today_date = ? WHERE id = ? AND workspace_id = ?")
           .bind(args.date, id, wsId).run();
+        if (args.date) await env.DB.prepare(TOUCH_SQL).bind(id, wsId).run();
         return { type: "goal", ...(await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND workspace_id = ?").bind(id, wsId).first() as object) };
       }
 

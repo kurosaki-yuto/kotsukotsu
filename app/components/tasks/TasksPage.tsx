@@ -24,11 +24,12 @@ import type { Goal } from "../../lib/db";
 import { useAutoRefresh } from "../../lib/useAutoRefresh";
 import { asFull, boardGeneration, expireBoard, clearBoardCache, needsFullFetch, getBoardCache, getBoardView, mergeRecent, patchBoardGoal, saveBoardView, setBoardCache, type Board } from "../../lib/boardCache";
 import { useRowFx } from "../../lib/useRowFx";
+import { isShelved } from "../../lib/shelve";
 import BoardSummary from "../BoardSummary";
 import WelcomeSetup from "../WelcomeSetup";
 import { RowsSkeleton } from "../BootShell";
 import { ItemRow } from "./ItemRow";
-import { daysUntil, useIndent, countChildren, buildItemTree, pruneToAssigned, type DropPos, type DropHint } from "./tree";
+import { daysUntil, useIndent, countChildren, countShelved, buildItemTree, pruneToAssigned, type DropPos, type DropHint } from "./tree";
 
 // 見える範囲の上の親 (context) は名前だけ・閲覧のみ。招待の範囲で全体表示の人でも触れないようにする
 function splitContext(visible: Goal[], operableIn: Set<string> | null): { visible: Goal[]; operable: Set<string> | null } {
@@ -245,6 +246,16 @@ export default function TasksPage() {
   useAutoRefresh(() => { void refresh(); }, { enabled: admin !== null });
 
   const stats = useMemo(() => countChildren(items), [items]);
+  // 長く動かず、一覧からしまったタスク。親の行の下の「しまったタスクを表示」で開く (開け閉めは覚えない)
+  const shelved = useMemo(() => countShelved(items), [items]);
+  const [shelvedShown, setShelvedShown] = useState<Set<string>>(new Set());
+  const toggleShelved = (id: string) =>
+    setShelvedShown((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   // 完了を出しているタスクの id。行ごとに持つので、見たいところだけ開ける。
   const [doneShown, setDoneShown] = useState<Set<string>>(saved?.v?.doneShown ?? new Set());
@@ -289,7 +300,8 @@ export default function TasksPage() {
   // している完了だけ。親のいない完了 (階層化される前に作られた分が2000件以上ある)
   // を混ぜると最上位が完了で埋まって、今やることが読めなくなる。
   const shownItems = useMemo(() => {
-    const alive = items.filter((it) => it.status !== "done" || recentlyDone.has(it.id));
+    const alive = items.filter((it) =>
+      isShelved(it) ? !it.parent_goal_id || shelvedShown.has(it.parent_goal_id) : it.status !== "done" || recentlyDone.has(it.id));
     if (doneShown.size === 0) return alive;
     const included = new Set(alive.map((it) => it.id));
     const pending = items.filter((it) => it.status === "done" && it.parent_goal_id != null);
@@ -304,7 +316,7 @@ export default function TasksPage() {
       if (!added) break;
     }
     return items.filter((it) => included.has(it.id));
-  }, [items, doneShown, recentlyDone]);
+  }, [items, doneShown, recentlyDone, shelvedShown]);
 
   const tree = useMemo(() => buildItemTree(shownItems), [shownItems]);
   // ツリーに出ない完了 (親のいない単発の完了タスク)。常に畳んだまま下に置く
@@ -490,6 +502,9 @@ export default function TasksPage() {
                     stats={stats}
                     doneShown={doneShown}
                     onToggleDoneChildren={toggleDoneChildren}
+                    shelved={shelved}
+                    shelvedShown={shelvedShown}
+                    onToggleShelved={toggleShelved}
                     collapsed={collapsed}
                     canEdit={admin === true || scoped}
                     operableIds={operableIds}
