@@ -27,6 +27,7 @@ import { handleOAuth, isOAuthPath, wwwAuthenticate } from "./oauth";
 import { handleBoardGoals } from "./board";
 
 import { goalsTools } from "./tools/goals";
+import { guideTools } from "./tools/guide";
 import { todayTools } from "./tools/today";
 import { chatTools } from "./tools/chat";
 import { miscTools } from "./tools/misc";
@@ -45,7 +46,7 @@ import { callNoteTool, isNoteTool, noteInstructions, noteToolsList } from "./not
 // 全ツールの title と「読むだけ / 書き換える / 消す」の印。コネクタ一覧・アプリ審査で要る。
 import { annotationsFor } from "./annotations";
 
-const tools: Record<string, ToolDef> = { ...goalsTools, ...todayTools, ...chatTools, ...miscTools, ...templatesTools, ...membersTools, ...statusTools };
+const tools: Record<string, ToolDef> = { ...goalsTools, ...todayTools, ...chatTools, ...miscTools, ...templatesTools, ...membersTools, ...statusTools, ...guideTools };
 
 const OWN_TOOLS = new Set(Object.keys(tools));
 
@@ -176,6 +177,13 @@ async function handleRpc(message: any, env: Env, auth: McpAuth, later: (p: Promi
           workspaceGiven: typeof wsArg === "string" && wsArg.trim() !== "",
         });
         if (MUTATING_TOOLS.has(name)) await notifyRealtime(env, wsId);
+        if (name === "add_subtasks") {
+          // 頼まれた人だけに知らせる。本人が自分に足した分では鳴らさない
+          for (const t of (result as { tasks: { id: string; text: string; notify?: string }[] }).tasks) {
+            if (t.notify) await notifyPush(env, wsId, t.id, [t.notify], { title: "担当のタスクが入りました", body: t.text, url: `/goals/${t.id}` });
+            delete t.notify; // 宛先のメールは、知らせるためだけに使う
+          }
+        }
         if (PUSH_TOOLS.has(name)) {
           // most PUSH_TOOLS take goalId directly; complete_subtask's id IS the
           // goal (subtasks are child goals), so fall back to the result's own id.
@@ -204,6 +212,11 @@ async function handleRpc(message: any, env: Env, auth: McpAuth, later: (p: Promi
         }
         countUse(callAuth, name);
         const res = toolText(result);
+        // 一覧がちょうど上限で切れたときは、続きがあることを伝える (返り値の配列の形は変えない)
+        if (name === "list_goals" && Array.isArray(result)) {
+          const { limit = 100, offset = 0 } = parsed.data as { limit?: number; offset?: number };
+          if (result.length === limit) res.content.push({ type: "text", text: `${limit}件で区切りました。続きがあるかもしれません。offset: ${offset + limit} で続きを、goalId か query で絞り込みを` });
+        }
         // Only when the rules actually changed since this caller last saw them.
         try {
           const instructions = buildInstructions(auth);

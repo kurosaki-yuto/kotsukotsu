@@ -238,7 +238,7 @@ export const todayTools: Record<string, ToolDef> = {
     },
   },
 
-  // 「自分の、今手を動かすタスク」の一覧。list_goals は会社全体・完了込みで担当も出ないので、
+  // 「自分の、今手を動かすタスク」の一覧。list_goals は会社全体で担当も出ないので、
   // 予定を組む (app/lib/planDay.ts) ときに AI が自分のタスクを選べなかった (2026-10-05 実データで確認)。
   // 担当 (goal_members) が自分で、未完了で、未完了の子を持たない一番下のタスクだけを、優先の順で返す。
   list_my_tasks: {

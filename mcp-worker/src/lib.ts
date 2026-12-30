@@ -561,8 +561,8 @@ export function toolText(value: unknown) {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
 
-// list_goals/list_subtasks are browse views — leave out current_state/completion_criteria
-// (long free text, fetched individually via get_goal) so bulk listing doesn't blow the payload.
+// list_subtasks と、件数が多いときの list_goals で返す列。現状・完了の基準は長いので入れない
+// (list_goals は件数が少なければ、上限つきで別に足す)
 export const GOAL_LIST_COLUMNS =
   "id, name, order_idx, created_at, emoji, deadline, owner, status, parent_goal_id, started_at, started_by_name, started_via";
 

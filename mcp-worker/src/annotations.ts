@@ -33,9 +33,11 @@ const TABLE: Record<string, [string, Kind, boolean?]> = {
   get_template: ["型を開く", "read"],
   get_template_markdown: ["型を文章で読む", "read"],
   get_file: ["上げたファイルを読む", "read"],
+  read_guide: ["こつこつの決まりを読む", "read"],
   // こつこつ本体: 足す・進める (既にあるものは消さない)
   create_goal: ["ゴールを作る", "add"],
   add_subtask: ["タスクを足す", "add"],
+  add_subtasks: ["効くタスクをまとめて足す", "add", true],
   add_steps: ["作業の手順を足す", "add"],
   check_step: ["手順を済みにする", "add"],
   start_task: ["タスクを進行中にする", "add"],

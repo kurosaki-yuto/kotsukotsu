@@ -8,7 +8,7 @@ import { CLEAR_STALL_SET } from "../../../app/lib/stall";
 import { inheritedResources, FILES_NOTE } from "../../../app/lib/server/resourcesCore";
 import { criteriaProblem, stateProblem, resultProblem, matchCriteriaLine, numberedCriteria, CONFIRM_NOTE } from "../../../app/lib/server/qualityCore";
 import type { Env } from "../env";
-import { type McpAuth, GOAL_LIST_COLUMNS, SUBTREE_CTE, ToolDef, templateViewerOf, canEditGoal, assertCanEdit, assertGoalInScope, assignCreatorAsHolder, clearStartedOnParent, formatFieldText, goalInScope, inheritAssigneeFromAncestors, nowIso, parentStateNote, recordRecipients, resolveCreator, taskProgress, uid } from "../lib";
+import { type McpAuth, GOAL_LIST_COLUMNS, SUBTREE_CTE, ToolDef, templateViewerOf, canEditGoal, assertCanEdit, assertGoalInScope, assignCreatorAsHolder, clearStartedOnParent, formatFieldText, goalInScope, inheritAssigneeFromAncestors, memberIdForUser, nowIso, parentStateNote, recordRecipients, resolveCreator, taskProgress, uid } from "../lib";
 
 // get_goal の ancestors。上の親の鎖を [一番上 ... 直接の親] で返す。担当の範囲の外の親は名前だけ・read_only
 // (2026-12-04 黒崎「振ったタスクが何に紐づいてるか見せて、上は編集させない」。Web の trimAncestors と同じ決まり)。
@@ -42,6 +42,15 @@ function assertTextLen(fields: Record<string, unknown>) {
   }
 }
 
+// 期限。実在する YYYY-MM-DD だけを受ける (「来週金曜」のような期日は画面の期日欄に出ない)
+function parseDay(raw: string): string {
+  const day = /^(\d{4}-\d{2}-\d{2})(T.*)?$/.exec(raw)?.[1];
+  if (!day || Number.isNaN(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) {
+    throw new Error(`deadline は YYYY-MM-DD の実在する日付にしてください (受け取った値: ${raw.slice(0, 40)})`);
+  }
+  return day;
+}
+
 type StepRow = { id: string; text: string; order_idx: number; done_at: string | null };
 async function listTaskSteps(env: { DB: D1Database }, wsId: string, taskId: string): Promise<StepRow[]> {
   const { results } = await env.DB.prepare(
@@ -64,28 +73,75 @@ function closesOrThrow(parentCriteria: string | null, closes: string | undefined
   return line;
 }
 
+// list_goals が完了の基準と現状も返す件数と、その文の合計の上限
+const LIST_DETAIL_ROWS = 40;
+const LIST_DETAIL_CHARS = 24000;
+
+type MemberRow = { id: string; name: string; email: string | null };
+// 担当の名前からメンバーを1人に決める。同じ名前が複数・見つからないときは、推測で付けずに理由を返す。
+function findMember(members: MemberRow[], raw: string): MemberRow | string {
+  const norm = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").replace(/(さん|様|くん|ちゃん)$/, "");
+  const want = norm(raw);
+  if (!want) return "担当の名前が空です";
+  const byKey = members.find((m) => m.id === raw.trim() || (m.email && m.email.toLowerCase() === raw.trim().toLowerCase()));
+  if (byKey) return byKey;
+  const exact = members.filter((m) => norm(m.name) === want);
+  const hit = exact.length ? exact : members.filter((m) => norm(m.name).startsWith(want));
+  if (hit.length === 1) return hit[0];
+  return hit.length
+    ? `担当「${raw}」に当たる人が複数います。メールか id で渡してください: ${hit.map((m) => `${m.name} (${m.email ?? m.id})`).join("、")}`
+    : `担当「${raw}」が見つかりません。メンバー: ${members.map((m) => m.name).join("、")}`;
+}
+
 export const goalsTools: Record<string, ToolDef> = {
   list_goals: {
     description:
-      "List non-archived goals (projects), ordered by order_idx. Paginated — default 100, max 500 rows; pass offset to page further.",
+      "目標とタスクの一覧。未完了だけを、完了の基準と現状つきで返すので、会社の今の状態はこの1回で分かる" +
+      ` (${LIST_DETAIL_ROWS}件を超えると名前だけ。そのときは goalId で、見たい目標の下だけに絞る)。` +
+      "comments と files は件数で、0 の仕事はこれ以上読む物が無いので開かなくてよい。" +
+      "名前や中身で探すときは query。終わった仕事も見るときは include_done: true。続きは offset。",
     schema: z.object({
+      goalId: z.string().min(1).optional().describe("この目標と、その下だけに絞る"),
+      query: z.string().max(200).optional().describe("名前・完了の基準・現状に含まれる言葉"),
+      include_done: z.boolean().optional().describe("true で完了済みも返す (既定 false)"),
       limit: z.number().int().min(1).max(500).optional().describe("Max rows, default 100"),
       offset: z.number().int().min(0).optional().describe("Rows to skip, default 0"),
     }),
     handler: async (args, env, wsId, auth) => {
-      const limit = args.limit ?? 100;
-      const offset = args.offset ?? 0;
-      if (auth.scopeRoots) {
-        const { results } = await env.DB.prepare(
-          `${SUBTREE_CTE}
-           SELECT ${GOAL_LIST_COLUMNS} FROM projects WHERE id IN (SELECT id FROM sub) AND status != 'archived' AND workspace_id = ? ORDER BY order_idx LIMIT ? OFFSET ?`
-        ).bind(wsId, JSON.stringify(auth.scopeRoots), wsId, limit, offset).all();
-        return results;
+      if (args.goalId) {
+        await assertGoalInScope(env, auth, args.goalId);
+        const at = await env.DB.prepare("SELECT 1 AS x FROM projects WHERE id = ? AND workspace_id = ? AND status != 'archived'").bind(args.goalId, wsId).first();
+        if (!at) throw new Error(`goal not found: ${args.goalId}`);
+      }
+      const roots: string[] | null = args.goalId ? [args.goalId] : auth.scopeRoots ?? null;
+      const where = ["status != 'archived'", "workspace_id = ?"];
+      const binds: unknown[] = [wsId];
+      if (roots) where.push("id IN (SELECT id FROM sub)");
+      // 完了した目標を goalId で指したときも、その目標自身は返す
+      if (!args.include_done) { where.push(`(status != 'done'${args.goalId ? " OR id = ?" : ""})`); if (args.goalId) binds.push(args.goalId); }
+      const q = args.query?.trim().replace(/[A-Z]/g, (c: string) => c.toLowerCase()); // SQLite の lower() は A〜Z だけを小文字にする
+      if (q) {
+        // LIKE は D1 だと 50 バイト (日本語で約16字) を超えると落ちるので instr で探す
+        where.push("instr(lower(COALESCE(name, '') || char(10) || COALESCE(completion_criteria, '') || char(10) || COALESCE(current_state, '')), ?) > 0");
+        binds.push(q);
       }
       const { results } = await env.DB.prepare(
-        `SELECT ${GOAL_LIST_COLUMNS} FROM projects WHERE status != 'archived' AND workspace_id = ? ORDER BY order_idx LIMIT ? OFFSET ?`
-      ).bind(wsId, limit, offset).all();
-      return results;
+        `${roots ? SUBTREE_CTE : ""}
+         SELECT ${GOAL_LIST_COLUMNS},
+                (SELECT COUNT(*) FROM chat_messages c WHERE c.goal_id = projects.id) AS comments,
+                (SELECT COUNT(*) FROM resources r WHERE r.goal_id = projects.id) AS files
+           FROM projects WHERE ${where.join(" AND ")} ORDER BY order_idx, created_at LIMIT ? OFFSET ?`
+      ).bind(...(roots ? [wsId, JSON.stringify(roots)] : []), ...binds, args.limit ?? 100, args.offset ?? 0).all<{ id: string }>();
+      if (!results.length || results.length > LIST_DETAIL_ROWS) return results;
+      const { results: texts } = await env.DB.prepare(
+        "SELECT id, completion_criteria, current_state FROM projects WHERE workspace_id = ? AND id IN (SELECT value FROM json_each(?))"
+      ).bind(wsId, JSON.stringify(results.map((r) => r.id))).all<{ id: string; completion_criteria: string | null; current_state: string | null }>();
+      const total = texts.reduce((n, x) => n + (x.completion_criteria?.length ?? 0) + (x.current_state?.length ?? 0), 0);
+      // 現状を長く書く会社でも1回の量が膨らまないように、合計が多いときは1件ごとに頭だけにする
+      const cap = total <= LIST_DETAIL_CHARS ? Infinity : Math.max(200, Math.floor(LIST_DETAIL_CHARS / (texts.length * 2)));
+      const clip = (s: string | null) => (s && s.length > cap ? `${s.slice(0, cap)}… (続きは get_goal)` : s);
+      const byId = new Map(texts.map((x) => [x.id, x]));
+      return results.map((r) => ({ ...r, completion_criteria: clip(byId.get(r.id)?.completion_criteria ?? null), current_state: clip(byId.get(r.id)?.current_state ?? null) }));
     },
   },
 
@@ -228,12 +284,7 @@ export const goalsTools: Record<string, ToolDef> = {
       if (args.deadline !== undefined) {
         if (args.deadline === "") args.deadline = null;
         else {
-          const m = /^(\d{4}-\d{2}-\d{2})(T.*)?$/.exec(args.deadline);
-          const day = m?.[1];
-          if (!day || Number.isNaN(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) {
-            throw new Error(`deadline は YYYY-MM-DD の実在する日付にしてください (受け取った値: ${args.deadline.slice(0, 40)})`);
-          }
-          args.deadline = day;
+          args.deadline = parseDay(args.deadline);
         }
       }
       if (args.current_state !== undefined) args.current_state = formatFieldText(args.current_state);
@@ -471,6 +522,133 @@ export const goalsTools: Record<string, ToolDef> = {
         assigned_member_id: assignee,
         ...(await parentStateNote(env, wsId, args.goalId)),
         ...(precedents.length ? { precedents, precedents_note: PRECEDENTS_NOTE } : {}),
+      };
+    },
+  },
+
+  add_subtasks: {
+    description:
+      "目標に効くタスクを、効く順に1〜5本まとめて足す。担当・期限・進行中の印まで1回で入る。" +
+      "目標を進めるときは add_subtask を何度も呼ばず、一覧を読んだら、書類を作る前にこれを1回呼ぶ (人の画面に先にタスクが並ぶ)。" +
+      "1本でも書き方が甘いと、何も保存せずに理由を返す。同じ名前の未完了のタスクが既にあれば、足さずにその id を返す。",
+    schema: z.object({
+      goalId: z.string().min(1).describe("タスクを足す目標の id"),
+      state_note: z.string().max(2000).optional().describe("目標の現状の先頭に足す1〜5行 (日付・今の数字・足りない数字・一番効く所・「ボール: 次に動く人」)。前の現状は消えずに下に残る。現状が空の目標では必須"),
+      tasks: z.array(z.object({
+        text: z.string().min(1).max(500).describe("タスク名 (1つ = 1アクション)"),
+        completion_criteria: z.string().describe("何ができたら終わりか (数値・期日・成果物名のどれかを入れる)"),
+        current_state: z.string().describe("今の前提。何日時点かと「ボール: 次に動く人」を入れる"),
+        closes: z.string().describe("埋める、目標の完了の基準の行 (行番号か、その行の文の一部)"),
+        assignee: z.string().optional().describe("担当の名前 (メンバーの表示名。同じ名前の人がいるときはメールか id)。省略時は本人"),
+        deadline: z.string().optional().describe("期限 (YYYY-MM-DD)"),
+        start: z.boolean().optional().describe("true で、AI が今すぐ始める物として進行中にする"),
+      })).min(1).max(5).describe("効く順"),
+    }),
+    handler: async (args, env, wsId, auth) => {
+      type Item = { text: string; completion_criteria: string; current_state: string; closes: string; assignee?: string; deadline?: string; start?: boolean };
+      const items = args.tasks as Item[];
+      await assertGoalInScope(env, auth, args.goalId);
+      await assertCanEdit(env, wsId, auth, args.goalId);
+      const goal = await env.DB.prepare("SELECT completion_criteria, current_state FROM projects WHERE id = ? AND workspace_id = ? AND status != 'archived'").bind(args.goalId, wsId)
+        .first<{ completion_criteria: string | null; current_state: string | null }>();
+      if (!goal) throw new Error(`goal not found: ${args.goalId}`);
+      const note = args.state_note?.trim() ? formatFieldText(args.state_note) : "";
+      const state = [note, goal.current_state?.trim()].filter(Boolean).join("\n\n");
+
+      // 先に全部を確かめる。途中で止まって半分だけ入ることが無いようにする
+      const problems: string[] = [];
+      const check = (label: string, f: () => string | null | undefined | void) => {
+        try { const p = f(); if (p) problems.push(`${label}: ${p}`); } catch (e) { problems.push(`${label}: ${e instanceof Error ? e.message : String(e)}`); }
+      };
+      if (!state) problems.push("目標の現状が空です。state_note に、日付・今の数字・足りない数字・ボールを書いてください");
+      else if (note) check("state_note", () => { assertTextLen({ current_state: state }); return stateProblem(note); });
+      const { results: members } = await env.DB.prepare("SELECT id, name, email FROM members WHERE workspace_id = ? AND is_ai = 0").bind(wsId).all<MemberRow>();
+      const assignees: (MemberRow | null)[] = [];
+      items.forEach((k, n) => {
+        const at = `${n + 1}本目「${k.text.slice(0, 30)}」`;
+        if (!k.text.trim()) problems.push(`${n + 1}本目: タスク名が空です`);
+        if (items.findIndex((x) => x.text.trim() === k.text.trim()) !== n) problems.push(`${at}: 同じ名前のタスクが2本あります`);
+        check(at, () => void closesOrThrow(goal.completion_criteria, k.closes, args.goalId));
+        check(at, () => { assertTextLen({ completion_criteria: k.completion_criteria, current_state: k.current_state }); return criteriaProblem(k.completion_criteria); });
+        check(at, () => stateProblem(k.current_state));
+        check(at, () => { if (k.deadline) parseDay(k.deadline); });
+        const m = k.assignee?.trim() ? findMember(members, k.assignee) : null;
+        if (typeof m === "string") problems.push(`${at}: ${m}`);
+        assignees.push(m && typeof m !== "string" ? m : null);
+      });
+      if (problems.length) throw new Error(`何も保存していません。次を直して、もう一度まとめて呼んでください。\n- ${problems.join("\n- ")}`);
+
+      // 書き込みは1回の batch (全部入るか、何も入らないか)。同じ頼みがもう一度来ても、2つの AI が同時に呼んでも増えないよう、
+      // 「同じ目標の下に同じ名前の未完了があれば入れない」を INSERT の条件にする
+      const creator = await resolveCreator(env, wsId, auth.actor);
+      const mine = creator ? await memberIdForUser(env, wsId, creator, auth.actor ? auth.actor.role === "admin" : true) : null;
+      const at = nowIso();
+      const rows = items.map((k, n) => ({ ...k, id: uid(), name: k.text.trim(), holder: assignees[n]?.id ?? mine, closesLine: closesOrThrow(goal.completion_criteria, k.closes, args.goalId) }));
+      const sql: D1PreparedStatement[] = [];
+      for (const k of rows) {
+        sql.push(env.DB.prepare(
+          `INSERT INTO projects (id, name, parent_goal_id, order_idx, created_at, status, workspace_id, created_by, deadline,
+                                 completion_criteria, current_state, criteria_updated_at, state_updated_at, closes_criteria,
+                                 started_at, started_by, started_by_name, started_via)
+           SELECT ?, ?, ?, (SELECT COALESCE(MAX(order_idx), -1) + 1 FROM projects WHERE workspace_id = ? AND parent_goal_id = ?), ?, 'active', ?, ?, ?,
+                  ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (SELECT 1 FROM projects WHERE workspace_id = ? AND parent_goal_id = ? AND TRIM(name) = ? AND status NOT IN ('done', 'archived'))`
+        ).bind(k.id, k.name, args.goalId, wsId, args.goalId, at, wsId, creator?.userId ?? null, k.deadline ? parseDay(k.deadline) : null,
+          formatFieldText(k.completion_criteria), formatFieldText(k.current_state), at, at, k.closesLine,
+          k.start ? at : null, k.start ? creator?.userId ?? null : null, k.start ? creator?.name ?? null : null, k.start ? "AI" : null,
+          wsId, args.goalId, k.name));
+        if (k.holder) sql.push(env.DB.prepare("INSERT OR IGNORE INTO goal_members (goal_id, member_id, can_edit) SELECT id, ?, 1 FROM projects WHERE id = ?").bind(k.holder, k.id));
+      }
+      if (note) {
+        // 今入っている文の先頭に足す (読んでから書くまでに別の人が直していても消さない)。同じメモが先頭にもうあれば足さない
+        sql.push(env.DB.prepare(
+          `UPDATE projects SET current_state = CASE WHEN TRIM(COALESCE(current_state, '')) = '' THEN ? ELSE ? || char(10) || char(10) || current_state END,
+                  state_updated_at = ?, ${CLEAR_STALL_SET}
+            WHERE id = ? AND workspace_id = ? AND substr(COALESCE(current_state, ''), 1, length(?)) != ?`
+        ).bind(note, note, at, args.goalId, wsId, note, note));
+      }
+      await env.DB.batch(sql);
+      await clearStartedOnParent(env, wsId, args.goalId);
+
+      const { results: siblings } = await env.DB.prepare("SELECT id, name, status, completed_at FROM projects WHERE parent_goal_id = ? AND workspace_id = ? AND status != 'archived'").bind(args.goalId, wsId)
+        .all<{ id: string; name: string | null; status: string; completed_at: string | null }>();
+      const viewer = templateViewerOf(auth);
+      const tasks = await Promise.all(rows.map(async (k, n) => {
+        const added = siblings.some((s) => s.id === k.id);
+        if (!added) return { id: siblings.find((s) => s.status !== "done" && s.name?.trim() === k.name)?.id ?? null, text: k.name, already: true as const, note: "前からあるタスク。担当・期限・進行中は変えていない。今から始めるなら start_task を呼ぶ" };
+        const holder = k.holder ?? (await inheritAssigneeFromAncestors(env, wsId, k.id, args.goalId));
+        const done = siblings.find((s) => s.status === "done" && s.name?.trim() === k.name);
+        // 今すぐ始める物には、前例と近い型を1つずつ付ける (全文は get_goal / get_template で読める)。
+        // ここはもう保存が済んだ後。探す AI が混んでいて落ちても、保存を失敗と返さない (取れなかったことは伝える)
+        let lookupError: string | null = null;
+        const [pre, kata] = k.start
+          ? await Promise.all([
+              findPrecedents(env.DB, wsId, k.name, { ai: env.AI, limit: 1, excludeSourceIds: [k.id, args.goalId], canSee: (gid) => goalInScope(env, auth, gid) }),
+              kataForGoal(env.DB, wsId, { id: k.id, name: k.name, completion_criteria: k.completion_criteria }, env.AI, viewer),
+            ]).catch((e): [Awaited<ReturnType<typeof findPrecedents>>, null] => {
+              console.log(`add_subtasks lookup failed: ${e instanceof Error ? e.message : String(e)}`);
+              lookupError = "タスクは保存済み。前例と型は探せなかった (混み合っている)。始める前に get_goal で見る";
+              return [[], null];
+            })
+          : [[], null];
+        return {
+          id: k.id, text: k.name, assignee: members.find((m) => m.id === holder)?.name ?? null, assigned_member_id: holder, started: !!k.start,
+          ...(assignees[n] && assignees[n]!.id !== mine ? { notify: assignees[n]!.email ?? undefined } : {}),
+          ...(done ? { done_before: { id: done.id, completed_at: done.completed_at, note: "同じ名前の終わった仕事がある。やり直しでなければ、足したタスクを archived にする" } } : {}),
+          ...(pre.length ? { precedents: pre, precedents_note: PRECEDENTS_NOTE } : {}),
+          ...(kata?.how === "from_template" ? { kata, kata_note: kataNote(kata, "start") } : kata ? { similar_kata: { template_id: kata.template_id, name: kata.name, note: "名前が近い型。合いそうなら get_template で注意点を読んでから始める。合わなければ使わない" } } : {}),
+          ...(lookupError ? { lookup_error: lookupError } : {}),
+        };
+      }));
+      const files = await inheritedResources(env.DB, wsId, args.goalId, 10).catch((e) => {
+        console.log(`add_subtasks files failed: ${e instanceof Error ? e.message : String(e)}`);
+        return [];
+      });
+      return {
+        goalId: args.goalId,
+        tasks,
+        ...(files.length ? { files: files.map((f) => ({ id: f.id, name: f.name, url: f.url })), files_note: FILES_NOTE } : {}),
+        next: "AI でできる物は、今すぐ成果物まで作って complete_subtask で閉じる。人がやる物は、送るだけ・押すだけの所まで作り、何をするかを本人に短く伝える",
       };
     },
   },
