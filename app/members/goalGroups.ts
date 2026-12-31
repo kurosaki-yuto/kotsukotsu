@@ -2,7 +2,7 @@ import type { GoalMember } from "../lib/addness";
 import type { Goal } from "../lib/db";
 
 type GoalGroup = { root: Goal; goals: Goal[] };
-type MemberAssignments = { goals: Goal[]; groups: GoalGroup[]; pending: number };
+type MemberAssignments = { goals: Goal[]; groups: GoalGroup[] };
 export type Assignments = { tree: Goal[]; byMember: Map<string, MemberAssignments> };
 
 function groupMemberGoals(active: Goal[], byId: Map<string, Goal>) {
@@ -36,12 +36,11 @@ export function indexAssignments(tree: Goal[], members: Record<string, GoalMembe
     for (const { id } of members[goal.id] ?? []) {
       const entry = byMember.get(id);
       if (entry) entry.goals.push(goal);
-      else byMember.set(id, { goals: [goal], groups: [], pending: 0 });
+      else byMember.set(id, { goals: [goal], groups: [] });
     }
   }
   for (const entry of byMember.values()) {
     const active = entry.goals.filter((g) => g.status === "active");
-    entry.pending = active.length;
     entry.groups = groupMemberGoals(active, byId);
   }
   return { tree, byMember };

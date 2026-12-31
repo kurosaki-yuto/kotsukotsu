@@ -27,22 +27,28 @@ export function personKeys(name: string): string[] {
 }
 
 /** 括弧の外にある区切り (。 / と 、) でだけ切る。括弧の中の「。」で切ると、中の人名を持ち主と取り違える */
-function splitOwners(ball: string): { owner: string; inner: string }[] {
-  const out: { owner: string; inner: string }[] = [];
+/** sep = その区切りを終えた文字、rest = その後ろの文 */
+type Owner = { owner: string; inner: string; sep: string; rest: string };
+function splitOwners(ball: string): Owner[] {
+  const out: Owner[] = [];
   let depth = 0, owner = "", inner = "";
-  const flush = () => { if ((owner + inner).trim()) out.push({ owner: owner.trim(), inner }); owner = ""; inner = ""; };
+  const flush = (at: number) => { if ((owner + inner).trim()) out.push({ owner: owner.trim(), inner, sep: ball[at] ?? "", rest: ball.slice(at + 1) }); owner = ""; inner = ""; };
   for (let i = 0; i < ball.length; i++) {
     const ch = ball[i];
     if (ch === "(" || ch === "（") { depth++; if (depth === 1) continue; }
     if (ch === ")" || ch === "）") { depth = Math.max(0, depth - 1); if (depth === 0) continue; }
-    if (depth === 0 && /[。/／、,]/.test(ch)) { flush(); continue; }
+    if (depth === 0 && /[。/／、,]/.test(ch)) { flush(i); continue; }
     // 「先方 (…) と佐藤さん (…)」: 閉じ括弧の直後の「と」も区切り
-    if (depth === 0 && ch === "と" && /[)）]\s*$/.test(ball.slice(0, i))) { flush(); continue; }
+    if (depth === 0 && ch === "と" && /[)）]\s*$/.test(ball.slice(0, i))) { flush(i); continue; }
     if (depth === 0) owner += ch; else inner += ch;
   }
-  flush();
+  flush(ball.length);
   return out;
 }
+
+const owns = (p: Owner, keys: string[]) => keys.some((k) => p.owner.includes(k));
+// 「佐藤さんに渡す」「鈴木さんへ連絡」のように、渡す・伝える相手として出てくるものは数えない
+const heldFor = (p: Owner, keys: string[]) => p.owner.includes("こちら") && keys.some((k) => new RegExp(`${k}(?:さん|様)?(?!(?:さん|様)?(?:に|へ|から))`).test(p.inner));
 
 /**
  * ボールの行がその人を指しているか。
@@ -52,11 +58,22 @@ function splitOwners(ball: string): { owner: string; inner: string }[] {
  */
 export function ballRank(ball: string, keys: string[]): 0 | 1 | 2 {
   if (!keys.length) return 0;
-  let mentioned = false;
-  for (const { owner, inner } of splitOwners(ball)) {
-    if (keys.some((k) => owner.includes(k))) return 1;
-    // 「佐藤さんに渡す」「鈴木さんへ連絡」のように、渡す・伝える相手として出てくるものは数えない
-    if (owner.includes("こちら") && keys.some((k) => new RegExp(`${k}(?:さん|様)?(?!(?:さん|様)?(?:に|へ|から))`).test(inner))) mentioned = true;
-  }
-  return mentioned ? 2 : 0;
+  const parts = splitOwners(ball);
+  return parts.some((p) => owns(p, keys)) ? 1 : parts.some((p) => heldFor(p, keys)) ? 2 : 0;
+}
+
+/**
+ * その人が頼まれている中身。指していなければ null、名前だけで中身が書かれていなければ ""。
+ * 「黒崎 (原稿の確認)」→ 原稿の確認 / 「黒崎。送るかどうか。」→ 送るかどうか / 「黒崎の承認」→ 黒崎の承認
+ * 「先方 (原稿の提出)、黒崎」の「原稿の提出」は先方の用件なので返さない。
+ */
+export function ballAsk(ball: string, keys: string[]): string | null {
+  if (!keys.length) return null;
+  const parts = splitOwners(ball);
+  const mine = parts.find((p) => owns(p, keys));
+  if (!mine) return parts.find((p) => heldFor(p, keys))?.inner.trim() ?? null;
+  if (mine.inner.trim()) return mine.inner.trim();
+  if (mine.sep === "。" && mine.rest.trim()) return mine.rest.trim().replace(/。$/, "");
+  const name = [...keys].sort((a, b) => b.length - a.length).find((k) => mine.owner.includes(k))!;
+  return /^(さん|様)?$/.test(mine.owner.replace(name, "").trim()) ? "" : mine.owner;
 }

@@ -47,8 +47,8 @@ test("同名の人はIDで区別し、一覧と詳細の対象を閲覧可能な
   const result = indexAssignments([...tree, done], {
     [root.id]: [a], [task.id]: [a, b], [other.id]: [b], [done.id]: [a], "範囲外": [a, b],
   });
-  assert.deepEqual(result.byMember.get("A"), { goals: [root, task, done], groups: [{ root, goals: [root] }], pending: 2 });
+  assert.deepEqual(result.byMember.get("A"), { goals: [root, task, done], groups: [{ root, goals: [root] }] });
   assert.deepEqual(result.byMember.get("B"), {
-    goals: [task, other], groups: [{ root, goals: [task] }, { root: other, goals: [other] }], pending: 2,
+    goals: [task, other], groups: [{ root, goals: [task] }, { root: other, goals: [other] }]
   });
 });

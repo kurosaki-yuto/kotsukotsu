@@ -8,7 +8,7 @@ import type { Member, Goal } from "../lib/db";
 import { Avatar, YouPill, ChevronGlyph, formatJoined } from "./glyphs";
 import type { Assignments } from "./goalGroups";
 
-export function MemberDetail({ member, assignments, loadFailed, loadAssignments, admin, isYou, done, onError, onRemove, onToggleRole, onBack }: {
+export function MemberDetail({ member, assignments, loadFailed, loadAssignments, admin, isYou, done, onError, onRemove, onToggleRole, onBack, backOnDesktop }: {
   member: Member;
   assignments: Assignments | null;
   loadFailed: boolean;
@@ -20,6 +20,8 @@ export function MemberDetail({ member, assignments, loadFailed, loadAssignments,
   onRemove: () => void;
   onToggleRole: () => void;
   onBack: () => void;
+  /** 一覧と並べずに1枚で出すとき、PC でも戻るボタンを出す */
+  backOnDesktop: boolean;
 }) {
   // パスワード再設定リンク (管理者が発行し、本人の登録メールアドレスへ送る)。メンバーを切り替えたら消す。
   const [resetLink, setResetLink] = useState<({ id: string } & ResetLinkResult) | null>(null);
@@ -113,7 +115,7 @@ export function MemberDetail({ member, assignments, loadFailed, loadAssignments,
           <div className="flex min-w-0 flex-1 flex-col gap-6 overflow-y-auto overflow-x-hidden p-4 md:p-10 pb-24 md:pb-10">
             {/* mobile-only back button to return to the list */}
             {/* .chip の display が md:hidden より強く PC でも出ていたので、外側の箱で隠す */}
-            <div className="md:hidden">
+            <div className={backOnDesktop ? undefined : "md:hidden"}>
               <button
                 type="button"
                 className="chip"

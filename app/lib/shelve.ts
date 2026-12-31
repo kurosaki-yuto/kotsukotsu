@@ -87,7 +87,7 @@ const COMPANY = ["株式会社", "合同会社", "有限会社", "（株）", "(
 const companyName = (col: string) => COMPANY.map((w) => `instr(coalesce(${col}, ''), '${w}') > 0`).join(" OR ");
 
 // 最後に動いた時刻。ISO 文字列は辞書順で比べられる。scalar の max() は NULL が混ざると NULL になるので '' に寄せる
-const MOVED = `max(
+export const MOVED = `max(
   p.created_at, coalesce(p.state_updated_at, ''), coalesce(p.criteria_updated_at, ''), coalesce(p.touched_at, ''), coalesce(p.stalled_at, ''),
   coalesce((SELECT max(c.created_at) FROM chat_messages c WHERE c.goal_id = p.id), ''),
   coalesce((SELECT max(coalesce(s.done_at, s.created_at)) FROM task_steps s WHERE s.task_id = p.id), ''),

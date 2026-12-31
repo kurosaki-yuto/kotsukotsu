@@ -2,6 +2,7 @@
 
 import { HOME_BOOT_PATH } from "./homeBoot";
 import { expireBoard, expireBoardIfDone } from "./boardCache";
+import type { MemberProfile, MemberStatus, MemberWork } from "./memberStatus";
 import {
   type Goal,
   type DbNode,
@@ -191,6 +192,17 @@ export async function getMemberTaskProgress(): Promise<MemberProgress[]> {
 
 export async function updateMember(id: string, patch: Partial<Member>): Promise<void> {
   await api(`/api/members/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+}
+
+// メンバー画面 (管理者だけ)
+export async function getMemberStatus(): Promise<Record<string, MemberStatus>> {
+  return (await api("/api/members/status")) as Record<string, MemberStatus>;
+}
+export async function getMemberWork(id: string): Promise<MemberWork> {
+  return (await api(`/api/members/${id}/work`)) as MemberWork;
+}
+export async function saveMemberProfile(id: string, patch: Partial<MemberProfile>): Promise<void> {
+  await api(`/api/members/${id}/work`, { method: "PATCH", body: JSON.stringify(patch) });
 }
 
 export async function removeMember(id: string): Promise<void> {

@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { listMembers, listGoals, listGoalMembersAll, createInvite, removeMember, updateMember, getMe, getDoneCounts, type Me } from "../lib/addness";
+import { listMembers, listGoals, listGoalMembersAll, createInvite, removeMember, updateMember, getMe, getDoneCounts, getMemberStatus, type Me } from "../lib/addness";
 import type { Member } from "../lib/db";
+import type { MemberStatus } from "../lib/memberStatus";
 import { useAutoRefresh } from "../lib/useAutoRefresh";
 import { MemberDetail } from "./MemberDetail";
+import { StatusList } from "./StatusList";
 import { indexAssignments, type Assignments } from "./goalGroups";
-import { Avatar, YouPill, StatPill, PersonPlusGlyph, TrophyGlyph, AlertGlyph, ChevronGlyph } from "./glyphs";
+import { Avatar, YouPill, StatPill, PersonPlusGlyph, TrophyGlyph, ChevronGlyph } from "./glyphs";
 
 export default function MembersPage() {
   const [members, setMembers] = useState<Member[]>([]);
@@ -14,7 +16,6 @@ export default function MembersPage() {
   const [ranking, setRanking] = useState(false);
   // ランキングの並べ方。既定は今日終えたタスクの数 (同数は名前順)
   const [rankBy, setRankBy] = useState<"today" | "week" | "points">("today");
-  const [pendingOnly, setPendingOnly] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"member" | "admin">("member");
@@ -25,6 +26,8 @@ export default function MembersPage() {
   const [error, setError] = useState<string | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const admin = me?.role === "admin";
+  // 管理者の一覧は、振った仕事の様子を人ごとに出す (StatusList)。ランキングと、管理者以外の一覧は今までの2列のまま
+  const statusView = admin && !ranking;
   // the signed-in viewer's email, lowercased — basis for per-viewer "あなた" detection
   const meEmail = me?.email?.toLowerCase();
   // a member is "you" only when both emails are present and match (case-insensitive)
@@ -68,6 +71,24 @@ export default function MembersPage() {
   useAutoRefresh(() => { void loadDone(); }, { intervalMs: 60000 });
   const doneOf = useCallback((m: Member) => (m.email ? done[m.email.toLowerCase()] : undefined), [done]);
 
+  const [status, setStatus] = useState<Record<string, MemberStatus> | null>(null);
+  const [statusFailed, setStatusFailed] = useState(false);
+  const statusAt = useRef(0);
+  const loadStatus = useCallback(async () => {
+    statusAt.current = Date.now();
+    try {
+      setStatus(await getMemberStatus());
+      setStatusFailed(false);
+    } catch {
+      setStatusFailed(true);
+    }
+  }, []);
+  useEffect(() => {
+    if (admin) void loadStatus();
+  }, [admin, loadStatus]);
+  // 会社の未完了を全部読むので、AI が続けて書き込んでいる間も取り直しは30秒に1回まで
+  useAutoRefresh(() => { if (Date.now() - statusAt.current >= 30000) void loadStatus(); }, { intervalMs: 60000, enabled: admin });
+
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -101,10 +122,6 @@ export default function MembersPage() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const base = q ? members.filter((m) => m.name.toLowerCase().includes(q)) : members;
-    if (pendingOnly && assignments) {
-      const pending = (m: Member) => assignments.byMember.get(m.id)?.pending ?? 0;
-      return base.filter((m) => pending(m) > 0).sort((a, b) => pending(b) - pending(a));
-    }
     if (ranking) {
       // 順位を付けるので「あなた」を先頭に浮かせない
       const score = (m: Member) => (rankBy === "points" ? m.points : (doneOf(m)?.[rankBy] ?? 0));
@@ -113,7 +130,7 @@ export default function MembersPage() {
     if (!meEmail) return base;
     // float the current viewer to the top by email match (stable for everyone else)
     return [...base].sort((a, b) => Number(isYou(b)) - Number(isYou(a)));
-  }, [members, query, meEmail, isYou, pendingOnly, assignments, ranking, rankBy, doneOf]);
+  }, [members, query, meEmail, isYou, ranking, rankBy, doneOf]);
 
   const selected = useMemo(
     () => members.find((m) => m.id === selectedId) ?? null,
@@ -174,7 +191,7 @@ export default function MembersPage() {
       <aside
         className={`${
           selected ? "hidden md:flex" : "flex"
-        } w-full md:w-[440px] flex-col min-h-0 md:shrink-0 border-r`}
+        } w-full ${statusView ? (selected ? "md:hidden" : "") : "md:w-[440px] md:shrink-0 border-r"} flex-col min-h-0`}
         style={{ background: "var(--background)", borderColor: "var(--border)" }}
       >
         {/* header: title + viewer role */}
@@ -215,26 +232,14 @@ export default function MembersPage() {
           <button
             type="button"
             className={`chip flex-none${ranking ? " active" : ""}`}
-            onClick={() => { setPendingOnly(false); setRanking((v) => !v); }}
+            onClick={() => { setRanking((v) => !v); setSelectedId(null); }}
           >
             <TrophyGlyph />
             ランキング
           </button>
-          {admin && (
-            <button
-              type="button"
-              className={`chip flex-none${pendingOnly ? " active" : ""}`}
-              disabled={!assignments}
-              onClick={() => { setRanking(false); setPendingOnly((v) => !v); }}
-              title="未完了の目標・タスクがあるメンバーだけ表示"
-            >
-              <AlertGlyph />
-              未完了
-            </button>
-          )}
         </div>
 
-        {ranking && !pendingOnly && (
+        {ranking && (
           <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b text-[12px]" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
             並べ方
             <div className="tab-seg" role="tablist" aria-label="ランキングの並べ方">
@@ -313,7 +318,9 @@ export default function MembersPage() {
 
         {/* member rows */}
         <div className="flex-1 min-h-0 overflow-y-auto pb-24 md:pb-0">
-          {filtered.length === 0 ? (
+          {statusView ? (
+            <StatusList members={filtered} status={status} failed={statusFailed} onReload={() => void loadStatus()} isYou={isYou} onManage={setSelectedId} />
+          ) : filtered.length === 0 ? (
             <div className="px-4 py-6 text-[14px]" style={{ color: "var(--muted)" }}>
               メンバーがいません
             </div>
@@ -350,7 +357,6 @@ export default function MembersPage() {
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <span className="cjk min-w-0 font-medium text-[var(--foreground)]">{m.name}</span>
                       {isYou(m) && <YouPill />}
-                      {pendingOnly && entry && <StatPill>未完了 {entry.pending}件</StatPill>}
                       {ranking && (
                         <StatPill>
                           {rankBy === "points" ? "達成ポイント" : rankBy === "week" ? "今週完了" : "今日完了"}
@@ -386,7 +392,7 @@ export default function MembersPage() {
       {/* RIGHT: detail pane */}
       <section
         className={`${
-          selected ? "flex" : "hidden md:flex"
+          selected ? "flex" : statusView ? "hidden" : "hidden md:flex"
         } min-w-0 flex-1 min-h-0 flex-col`}
         style={{ background: "var(--background)" }}
       >
@@ -407,7 +413,8 @@ export default function MembersPage() {
             onError={setError}
             onRemove={() => void handleRemove(selected.id)}
             onToggleRole={() => void toggleRole(selected)}
-            onBack={() => setSelectedId(null)}
+            onBack={() => { setSelectedId(null); if (admin) void loadStatus(); }}
+            backOnDesktop={statusView}
           />
         )}
       </section>
