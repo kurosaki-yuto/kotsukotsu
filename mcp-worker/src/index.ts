@@ -209,7 +209,8 @@ async function handleRpc(message: any, env: Env, auth: McpAuth, later: (p: Promi
             const r = result as { template?: { name?: string }; goal?: { name?: string }; created?: number } | null;
             if (r?.template?.name) payload = { title: `型「${r.template.name}」のタスクが振られました`, body: `${r.goal?.name ?? ""} (${r.created ?? 0}件)`, url };
           }
-          await notifyPush(env, wsId, goalId, undefined, payload);
+          const onlyTo = name === "create_notification" ? (result as { target_email?: string | null } | null)?.target_email : null;
+          await notifyPush(env, wsId, goalId, onlyTo ? [onlyTo] : undefined, payload);
         }
         countUse(callAuth, name);
         const res = toolText(result);

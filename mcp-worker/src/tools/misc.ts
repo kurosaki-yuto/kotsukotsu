@@ -71,18 +71,22 @@ export const miscTools: Record<string, ToolDef> = {
   create_notification: {
     description:
       "Create a notification shown in the app. kind defaults to 'info'. " +
-      "Optionally tie it to a goal via goalId.",
+      "Optionally tie it to a goal via goalId. " +
+      "宛先は、goalId があればそのタスクと上の目標の担当者、無ければメンバー全員。only_me: true で自分だけに届く。",
     schema: z.object({
       title: z.string().min(1).describe("Notification title"),
       body: z.string().optional().describe("Notification body"),
       kind: z.string().optional().describe("e.g. info / warning / success"),
       goalId: z.string().optional().describe("Related goal (project) id"),
+      only_me: z.boolean().optional().describe("true で、接続している本人だけに届く (ほかの担当者・メンバーには出ない)"),
     }),
     handler: async (args, env, wsId, auth) => {
+      const onlyTo = args.only_me ? auth.actor?.email?.toLowerCase().trim() || null : null;
+      if (args.only_me && !onlyTo) throw new Error("only_me は、本人のアカウントで接続しているときだけ使えます");
       // scoped sessions pin their notifications to a scope subtree
       const goalId: string | null =
         args.goalId ?? (auth.scopeRoots && auth.scopeRoots.length === 1 ? auth.scopeRoots[0] : null);
-      if (auth.scopeRoots && !goalId) {
+      if (auth.scopeRoots && !goalId && !onlyTo) {
         throw new Error("goalId is required: 複数のゴールにアサインされているため、どのゴール宛の通知か goalId で指定してください");
       }
       // if tied to a goal, that goal must be in this workspace (and in scope)
@@ -94,11 +98,11 @@ export const miscTools: Record<string, ToolDef> = {
       }
       const id = uid();
       await env.DB.prepare(
-        "INSERT INTO notifications (id, kind, title, body, goal_id, created_at, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO notifications (id, kind, title, body, goal_id, created_at, workspace_id, target_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
       )
-        .bind(id, args.kind ?? "info", args.title, args.body ?? null, goalId, nowIso(), wsId)
+        .bind(id, args.kind ?? "info", args.title, args.body ?? null, goalId, nowIso(), wsId, onlyTo)
         .run();
-      await recordRecipients(env, id, wsId, goalId);
+      await recordRecipients(env, id, wsId, goalId, onlyTo);
       return env.DB.prepare("SELECT * FROM notifications WHERE id = ?").bind(id).first();
     },
   },
@@ -135,8 +139,9 @@ export const miscTools: Record<string, ToolDef> = {
 
       const { results } = await env.DB.prepare(
         `SELECT id, kind, title, body, goal_id, read_at, created_at FROM notifications
-         WHERE workspace_id = ?${unreadClause} ORDER BY created_at DESC LIMIT ?`
-      ).bind(wsId, limit).all();
+         WHERE workspace_id = ?${unreadClause}
+           AND (goal_id IS NOT NULL OR target_email IS NULL OR target_email = ?) ORDER BY created_at DESC LIMIT ?`
+      ).bind(wsId, auth.actor?.email?.toLowerCase().trim() ?? "", limit).all();
       return results;
     },
   },
