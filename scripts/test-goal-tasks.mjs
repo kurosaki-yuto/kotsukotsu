@@ -57,8 +57,8 @@ await exec("INSERT INTO goal_members (goal_id, member_id, can_edit) VALUES ('sid
 
 let fails = 0;
 const ok = (name, cond, note = "") => { if (!cond) fails++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${cond ? "" : `  — ${note}`}`); };
-const rpc = async (who, method, params = {}) => (await (await mcp.fetch(new Request("https://mcp.test/mcp", {
-  method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer tok-${who}` },
+const rpc = async (who, method, params = {}, ua = "") => (await (await mcp.fetch(new Request("https://mcp.test/mcp", {
+  method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer tok-${who}`, "user-agent": ua },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), env, { waitUntil: () => {}, passThroughOnException: () => {} })).json());
 const call = async (who, name, args = {}) => {
   const r = await rpc(who, "tools/call", { name, arguments: args });
@@ -179,6 +179,21 @@ env.AI = { run: async () => { throw new Error("3040: Capacity temporarily exceed
 r = await call("boss", "add_subtasks", { goalId: "g5", tasks: [T("今すぐ始める仕事", { start: true }), T("森田さんに頼む仕事", { assignee: "森田" })] });
 delete env.AI;
 ok("保存の後で前例を探す AI が落ちても、保存済みと返り、知らせが1件出る", r.tasks?.length === 2 && !!r.tasks[0].lookup_error && (await kids("g5")).length === 2 && pushes.length === 1, JSON.stringify(r).slice(0, 300));
+
+// ---- どの AI が始めたか (名乗らなければ、つないだアプリから決める) ----
+const { aiKindOf } = await (async () => { const f = path.join(tmp, "ai.mjs"); await build({ entryPoints: [path.join(ROOT, "app/lib/aiName.ts")], bundle: true, format: "esm", outfile: f, logLevel: "error" }); return import(pathToFileURL(f).href); })();
+for (const [text, kind] of [["Claude Code", "claude"], ["claude-code/2.1.358 (claude-desktop, agent-sdk/0.3.358)", "claude"], ["Anthropic/ClaudeAI", "claude"], ["Codex", "codex"], ["codex-GL-01a296e0-send9", "codex"], ["openai-mcp (Codex)", "codex"], ["gpt-6.1-sol", "codex"], ["openai-mcp", "chatgpt"], ["ChatGPT", "chatgpt"], ["Gemini", "gemini"], ["Antigravity", "antigravity"], ["Cursor", "cursor"], ["AI", "other"], ["so-draft30-1229", "other"], ["app", "other"], [null, "other"]]) ok(`名前: 「${text}」は ${kind}`, aiKindOf(text) === kind, aiKindOf(text));
+await goal("ai", "AI の名前を残す目標", "wa", { idx: 7 });
+const viaOf = async (id) => (await one("SELECT started_via FROM projects WHERE id = ?", id)).started_via;
+const startAs = async (id, ua, agent) => { await goal(id, id, "wa", { parent: "ai" }); await rpc("boss", "tools/call", { name: "start_task", arguments: { id, ...(agent ? { agent } : {}) } }, ua); return viaOf(id); };
+const CC = "claude-code/2.1.358 (claude-desktop, agent-sdk/0.3.358)";
+ok("始めた AI: 名乗らなくても Claude Code からなら Claude", (await startAs("s1", CC)) === "Claude");
+ok("始めた AI: 「AI」とだけ書いても、つないだアプリの名前", (await startAs("s2", CC, "AI")) === "Claude");
+ok("始めた AI: 頭が Claude でも、振り先を Codex と書けば Codex", (await startAs("s3", CC, "Codex")) === "Codex");
+ok("始めた AI: 会話の目印は書いたまま残す", (await startAs("s4", CC, "so-draft30-1229")) === "so-draft30-1229");
+ok("始めた AI: どちらでも分からなければ AI", (await startAs("s5", "undici")) === "AI");
+const made = JSON.parse((await rpc("boss", "tools/call", { name: "add_subtasks", arguments: { goalId: "ai", tasks: [T("まとめて足して始める", { start: true })] } }, CC)).result.content[0].text);
+ok("始めた AI: まとめて足した分も、つないだアプリの名前", (await viaOf(made.tasks[0].id)) === "Claude", JSON.stringify(made).slice(0, 200));
 
 // ---- 終わった同名・型 ----
 await goal("old", "前に終えた仕事", "wa", { parent: "g3", idx: 9, status: "done" });

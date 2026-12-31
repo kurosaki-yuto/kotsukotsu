@@ -19,7 +19,7 @@ import { MetaSection } from "../../components/goal/MetaSection";
 import { KataPanel } from "../../components/goal/KataPanel";
 import { InheritedResources } from "../../components/goal/InheritedResources";
 import { StepsPanel } from "../../components/goal/StepsPanel";
-import { AiLine, AiOpenButton, AiStateBadge } from "../../components/AiMark";
+import { AiBadge, AiLine, AiOpenButton, AiStateBadge } from "../../components/AiMark";
 import { aiRow, waitFirst } from "../../lib/aiRow";
 import { personKeys } from "../../lib/ball";
 import { InProgressBadge, StartButton, TaskCheck, isInProgress } from "../../components/InProgress";
@@ -395,6 +395,8 @@ export default function GoalDetail({ id }: { id: string }) {
         {!editing && (
           <button onClick={() => deleteChild(c.id)} className="shrink-0 opacity-0 group-hover:opacity-100 text-[var(--danger)]" aria-label="タスクを削除"><I d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" /></button>
         )}
+        {/* どの AI か。ロゴの位置が一列にそろうよう幅を決める (AI でない行も場所だけ空ける)。スマホは題の下の行に出す */}
+        <span className="hidden sm:flex w-[94px] shrink-0">{ai && <AiBadge kind={ai.kind} />}</span>
         {/* chevron (navigate in) */}
         {!editing && (
           <button onClick={() => openTask(c.id)} className="shrink-0 text-[var(--muted-soft)] group-hover:text-[var(--muted)]" aria-label="中に入る"><I d="M9 18l6-6-6-6" /></button>

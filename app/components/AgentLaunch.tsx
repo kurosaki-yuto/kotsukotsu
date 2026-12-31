@@ -79,7 +79,7 @@ function shortPromptFor(id: string, name: string): string {
 }
 
 const NEW_TAB = { target: "_blank", rel: "noopener noreferrer" };
-const MAIN = "items-center rounded-l-full pl-3.5 pr-2.5 py-1 text-[12.5px] font-bold text-white hover:opacity-85 transition-opacity";
+const MAIN = "items-center gap-1.5 rounded-l-full pl-3 pr-2.5 py-1 text-[12.5px] font-bold text-white hover:opacity-85 transition-opacity";
 const ITEM = "items-center gap-3 w-full text-left px-4 py-2.5 text-sm font-bold hover:bg-[var(--hover)]";
 
 // クラウドの Claude Code で作業させるリポジトリ (owner/repo)。人によって違うので、その人の端末に覚えておく
@@ -157,10 +157,11 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
         href={app ? app.url(app.short ? qShort : q) : web}
         {...(app ? {} : NEW_TAB)}
         onClick={copy}
-        title={`${app ? app.label : "ブラウザの Claude Code"} を指示文入りで開きます。開く AI は 設定 › 個人設定 で変えられます`}
+        title={`${app ? app.label : "ブラウザの Claude"} を指示文入りで開きます。開く AI は 設定 › 個人設定 で変えられます`}
         className={`hidden md:inline-flex ${MAIN}`}
         style={{ background: "var(--foreground)" }}
       >
+        <AiLogo kind={app?.logo ?? "claude"} size={15} />
         AIで進める
       </a>
       <a
@@ -170,6 +171,7 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
         className={`inline-flex md:hidden ${MAIN}`}
         style={{ background: "var(--foreground)" }}
       >
+        <AiLogo kind="claude" size={15} />
         AIで進める
       </a>
       <button
@@ -201,11 +203,11 @@ export default function AgentLaunch({ goalId, goalName }: { goalId: string; goal
           ))}
           {/* スマホの Claude アプリに指示文とリポジトリを直接渡す (公式のモバイル用リンク) */}
           <a role="menuitem" href={mobileAppUrl(qShort, repo.trim())} onClick={() => { copy(); setOpen(false); }} className={`flex md:hidden ${ITEM}`}>
-            <AiLogo kind="claude" size={20} />Claude アプリ
+            <AiLogo kind="claude" size={20} />Claude
           </a>
           {/* アプリに渡さずブラウザで開く。指示文が確実に入る */}
           <a role="menuitem" href={web} {...NEW_TAB} onClick={() => { copy(); setOpen(false); }} className={`flex ${ITEM}`}>
-            <AiLogo kind="claude" size={20} />Claude Code（ブラウザ）
+            <AiLogo kind="claude" size={20} />Claude（ブラウザ）
           </a>
           <button type="button" role="menuitem" onClick={() => { void copyOnly(); }} className={`flex ${ITEM} border-t`} style={{ borderColor: "var(--border)", color: copied === "ng" ? "var(--danger)" : undefined }}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></svg>

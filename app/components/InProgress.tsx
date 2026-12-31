@@ -1,5 +1,8 @@
 "use client";
 
+import { aiKindOf, aiNameOf } from "../lib/aiName";
+import { AiLogo } from "./AiMark";
+
 // タスクの「進行中」。status は active のまま、started_at が立っているものを進行中とみなす。
 // 開いた・編集しただけでは進行中にしない (人は「開始」ボタン、AI は start_task で立てる)。
 
@@ -9,11 +12,11 @@ export function isInProgress(t: Startable): boolean {
   return t.status === "active" && !!t.started_at;
 }
 
-// 「黒崎優斗 (Claude Code)」。画面のボタンで始めたときは名前だけ
-export function startedWho(t: Startable): string {
+// マウスを乗せたときの「黒崎優斗 (Claude)」。画面のボタンで始めたとき・どの AI か分からないときは名前だけ
+function startedWho(t: Startable): string {
   const name = (t.started_by_name || "").trim() || "不明";
-  const via = (t.started_via || "").trim();
-  return via && via !== "app" ? `${name} (${via})` : name;
+  const ai = aiNameOf(t.started_via);
+  return ai ? `${name} (${ai})` : name;
 }
 
 // 「9/29 8:05から」。今日なら時刻だけ
@@ -34,12 +37,14 @@ export function InProgressBadge({ t, detail = false, wrapClass, parent = false }
   // 進行中は一番下の小タスクにだけ出す。親 (未完了の子を持つ) には出さない
   if (parent || !isInProgress(t)) return null;
   const who = startedWho(t);
+  const ai = aiKindOf(t.started_via);
   const since = startedSince(t.started_at!);
   const badge = (
     <span className="doing-badge shrink-0" title={`進行中: ${who}・${since}`}>
       <span className="doing-dot" aria-hidden />
       進行中
-      <span className={`doing-who ${detail ? "" : "hidden sm:inline"}`}>・{who}{detail ? `・${since}` : ""}</span>
+      <AiLogo kind={ai} size={13} />
+      <span className={`doing-who ${detail ? "" : "hidden sm:inline"}`}>{[aiNameOf(t.started_via), (t.started_by_name || "").trim() || "不明", detail ? since : ""].filter(Boolean).join("・")}</span>
     </span>
   );
   return wrapClass ? <span className={`shrink-0 min-w-0 ${wrapClass}`}>{badge}</span> : badge;

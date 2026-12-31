@@ -1,24 +1,15 @@
 // タスクの一覧で「どの AI が・どこまで」を1行で見せるための読み取り (2026-12-22 黒崎 A案)。
 // 新しい列は持たない。start_task が残す started_via (AI の名前) と、現状・ボール・止まった印から決める。
 import { ballRank, ballText } from "./ball";
+import { type AiKind, aiKindOf } from "./aiName";
 
-export type AiKind = "claude" | "codex" | "gemini" | "cursor" | "antigravity" | "other";
 export type AiState = "wait" | "stopped" | "doing" | "idle";
-export type AiRow = { kind: AiKind; label: string; state: AiState; note: string };
+export type AiRow = { kind: AiKind; state: AiState; note: string };
 
 type Task = {
   status: string; current_state: string | null; started_at?: string | null; started_via?: string | null;
   stalled_at?: string | null; stalled_note?: string | null;
 };
-
-function aiOf(via: string): { kind: AiKind; label: string } {
-  if (/claude/i.test(via)) return { kind: "claude", label: "Claude" };
-  if (/codex|gpt/i.test(via)) return { kind: "codex", label: "Codex" };
-  if (/gemini/i.test(via)) return { kind: "gemini", label: "Gemini" };
-  if (/antigravity/i.test(via)) return { kind: "antigravity", label: "Antigravity" };
-  if (/cursor/i.test(via)) return { kind: "cursor", label: "Cursor" };
-  return { kind: "other", label: via };
-}
 
 /** 現状から、日付とボールの行を除いた、中身のある最初の1文 */
 export function firstNote(state: string | null | undefined): string {
@@ -47,7 +38,12 @@ export function aiRow(t: Task, myKeys: string[]): AiRow | null {
     : t.started_at ? "doing"
     : "idle";
   const note = state === "stopped" ? "24時間以上動いていない" : firstNote(t.current_state);
-  return { ...aiOf(via), state, note };
+  return { kind: aiKindOf(via), state, note };
+}
+
+/** 止まった記録の文「黒崎 (Claude Code) が …に開始し」から、AI の名前のかっこを外す。どの AI かは行のロゴで出す */
+export function stalledText(note: string | null | undefined): string {
+  return (note ?? "").replace(/^([^(]*?) \([^)]+\) が /, "$1 が ");
 }
 
 /** 自分の返事が要るタスクを上に寄せる。ほかの並びは変えない */

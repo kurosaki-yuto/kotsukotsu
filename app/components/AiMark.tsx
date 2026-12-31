@@ -1,20 +1,31 @@
 "use client";
 
-import type { AiKind, AiRow, AiState } from "../lib/aiRow";
+import type { AiRow, AiState } from "../lib/aiRow";
+import { AI_NAME, type AiKind } from "../lib/aiName";
 
-/** AI のロゴ (public/ai。lobehub/icons 1.107.0・MIT)。名前は隣に文字で出すので、読み上げからは外す */
+/** AI のロゴ (public/ai。lobehub/icons 1.107.0・MIT)。隣に名前を書く所で使うので、読み上げからは外す */
 export function AiLogo({ kind, size = 16 }: { kind: AiKind; size?: number }) {
   if (kind === "other") return null;
   return <img src={`/ai/${kind}.svg`} alt="" aria-hidden width={size} height={size} className="shrink-0" />;
 }
 
-/** タスク名の下の1行: ロゴ・AI の名前・現状の1文 */
-export function AiLine({ ai }: { ai: AiRow }) {
+/** 「どの AI か」。ロゴと、決まった名前1つ (lib/aiName.ts)。分からないときは何も出さない */
+export function AiBadge({ kind, size = 16 }: { kind: AiKind; size?: number }) {
+  if (kind === "other") return null;
   return (
-    <span className="flex items-center gap-1.5 mt-0.5 min-w-0 text-[12.5px] text-[var(--muted)]">
-      <AiLogo kind={ai.kind} />
-      <span className="shrink-0 font-bold text-[var(--foreground)]">{ai.label}</span>
-      {ai.note && <span className="truncate ml-1">{ai.note}</span>}
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-bold text-[var(--foreground)]">
+      <AiLogo kind={kind} size={size} />{AI_NAME[kind]}
+    </span>
+  );
+}
+
+/** タスク名の下の1行: 現状の1文。どの AI かは、PC は行の右側、題の幅を削りたくないスマホは題のすぐ下に出す */
+export function AiLine({ ai }: { ai: AiRow }) {
+  if (!ai.note && ai.kind === "other") return null;
+  return (
+    <span className={`${ai.note ? "block" : "block sm:hidden"} mt-0.5 min-w-0 text-[12.5px] text-[var(--muted)]`}>
+      {ai.kind !== "other" && <span className="block sm:hidden"><AiBadge kind={ai.kind} size={14} /></span>}
+      {ai.note && <span className="block truncate">{ai.note}</span>}
     </span>
   );
 }

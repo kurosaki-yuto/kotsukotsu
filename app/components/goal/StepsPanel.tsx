@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { setStepDone, dismissAttention, type TaskStep } from "../../lib/addness";
 import { isShelved } from "../../lib/shelve";
 import type { Goal } from "../../lib/db";
+import { stalledText } from "../../lib/aiRow";
 
 const OPEN_KEY = "kk:steps:open";
 
@@ -53,7 +54,7 @@ export function StepsPanel({ goal, steps, onChanged }: { goal: Goal; steps: Task
         <div className="card flex items-start gap-3 px-4 py-3" style={{ borderColor: "var(--border-strong)" }}>
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-bold cjk" style={{ color: "var(--danger)" }}>止まっている</div>
-            <div className="mt-0.5 text-[12.5px] leading-relaxed" style={{ color: "var(--foreground-soft)" }}>{goal.stalled_note}</div>
+            <div className="mt-0.5 text-[12.5px] leading-relaxed" style={{ color: "var(--foreground-soft)" }}>{stalledText(goal.stalled_note)}</div>
           </div>
           <button type="button" onClick={() => void ack()} disabled={busy === "stall"} className="chip shrink-0" title="止まっている印を消す (タスクはそのまま)">確認した</button>
         </div>

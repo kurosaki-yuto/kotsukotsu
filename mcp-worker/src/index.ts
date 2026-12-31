@@ -84,7 +84,7 @@ const TOOLS_LIST = Object.entries(tools).map(([name, def]) => {
 
 // JSON-RPC の生の要求。形は中で検査する
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function handleRpc(message: any, env: Env, auth: McpAuth, later: (p: Promise<unknown>) => void): Promise<unknown | null> {
+async function handleRpc(message: any, env: Env, auth: McpAuth, later: (p: Promise<unknown>) => void, client: string | null): Promise<unknown | null> {
   // Notifications (no id) -> no response.
   const isNotification = message.id === undefined || message.id === null;
   const { method, params, id } = message;
@@ -175,6 +175,7 @@ async function handleRpc(message: any, env: Env, auth: McpAuth, later: (p: Promi
         const wsArg = params?.arguments?.workspace;
         const result = await def.handler(parsed.data, env, wsId, callAuth, {
           workspaceGiven: typeof wsArg === "string" && wsArg.trim() !== "",
+          client,
         });
         if (MUTATING_TOOLS.has(name)) await notifyRealtime(env, wsId);
         if (name === "add_subtasks") {
@@ -423,19 +424,20 @@ export default {
     }
 
     const later = (p: Promise<unknown>) => ctx.waitUntil(p);
+    const client = request.headers.get("User-Agent");
 
     // Batch support (array of requests). 上限 20 (無制限だと 1 要求で D1 を占有できる)
     if (Array.isArray(payload)) {
       if (payload.length > 20) return jsonResponse(rpcError(null, RPC.INVALID_REQUEST, "batch too large (max 20)"), 400);
       const responses = (
-        await Promise.all(payload.map((m) => handleRpc(m, env, auth, later)))
+        await Promise.all(payload.map((m) => handleRpc(m, env, auth, later, client)))
       ).filter((r): r is object => r !== null);
       // If every entry was a notification, return 202 with no body.
       if (responses.length === 0) return new Response(null, { status: 202, headers: corsHeaders() });
       return jsonResponse(responses);
     }
 
-    const response = await handleRpc(payload, env, auth, later);
+    const response = await handleRpc(payload, env, auth, later, client);
     if (response === null) {
       // Notification -> 202 Accepted, no body (per Streamable HTTP spec).
       return new Response(null, { status: 202, headers: corsHeaders() });

@@ -9,7 +9,7 @@ import { TOUCH_SQL, UNSHELVE_SET, unshelveIfChanged } from "../../../app/lib/she
 import { inheritedResources, FILES_NOTE } from "../../../app/lib/server/resourcesCore";
 import { criteriaProblem, stateProblem, resultProblem, matchCriteriaLine, numberedCriteria, CONFIRM_NOTE } from "../../../app/lib/server/qualityCore";
 import type { Env } from "../env";
-import { type McpAuth, GOAL_LIST_COLUMNS, SUBTREE_CTE, ToolDef, templateViewerOf, canEditGoal, assertCanEdit, assertGoalInScope, assignCreatorAsHolder, clearStartedOnParent, formatFieldText, goalInScope, inheritAssigneeFromAncestors, memberIdForUser, nowIso, parentStateNote, recordRecipients, resolveCreator, taskProgress, uid } from "../lib";
+import { type McpAuth, GOAL_LIST_COLUMNS, SUBTREE_CTE, ToolDef, templateViewerOf, canEditGoal, assertCanEdit, assertGoalInScope, assignCreatorAsHolder, clearStartedOnParent, formatFieldText, goalInScope, inheritAssigneeFromAncestors, memberIdForUser, nowIso, parentStateNote, recordRecipients, resolveCreator, startedVia, taskProgress, uid } from "../lib";
 
 // get_goal の ancestors。上の親の鎖を [一番上 ... 直接の親] で返す。担当の範囲の外の親は名前だけ・read_only
 // (2026-12-04 黒崎「振ったタスクが何に紐づいてるか見せて、上は編集させない」。Web の trimAncestors と同じ決まり)。
@@ -571,7 +571,7 @@ export const goalsTools: Record<string, ToolDef> = {
         start: z.boolean().optional().describe("true で、AI が今すぐ始める物として進行中にする"),
       })).min(1).max(5).describe("効く順"),
     }),
-    handler: async (args, env, wsId, auth) => {
+    handler: async (args, env, wsId, auth, ctx) => {
       type Item = { text: string; completion_criteria: string; current_state: string; closes: string; assignee?: string; deadline?: string; start?: boolean };
       const items = args.tasks as Item[];
       await assertGoalInScope(env, auth, args.goalId);
@@ -610,6 +610,7 @@ export const goalsTools: Record<string, ToolDef> = {
       const creator = await resolveCreator(env, wsId, auth.actor);
       const mine = creator ? await memberIdForUser(env, wsId, creator, auth.actor ? auth.actor.role === "admin" : true) : null;
       const at = nowIso();
+      const via = startedVia(undefined, ctx?.client);
       const rows = items.map((k, n) => ({ ...k, id: uid(), name: k.text.trim(), holder: assignees[n]?.id ?? mine, closesLine: closesOrThrow(goal.completion_criteria, k.closes, args.goalId) }));
       const sql: D1PreparedStatement[] = [];
       for (const k of rows) {
@@ -622,7 +623,7 @@ export const goalsTools: Record<string, ToolDef> = {
             WHERE NOT EXISTS (SELECT 1 FROM projects WHERE workspace_id = ? AND parent_goal_id = ? AND TRIM(name) = ? AND status NOT IN ('done', 'archived'))`
         ).bind(k.id, k.name, args.goalId, wsId, args.goalId, at, wsId, creator?.userId ?? null, k.deadline ? parseDay(k.deadline) : null,
           formatFieldText(k.completion_criteria), formatFieldText(k.current_state), at, at, k.closesLine,
-          k.start ? at : null, k.start ? creator?.userId ?? null : null, k.start ? creator?.name ?? null : null, k.start ? "AI" : null,
+          k.start ? at : null, k.start ? creator?.userId ?? null : null, k.start ? creator?.name ?? null : null, k.start ? via : null,
           wsId, args.goalId, k.name));
         if (k.holder) sql.push(env.DB.prepare("INSERT OR IGNORE INTO goal_members (goal_id, member_id, can_edit) SELECT id, ?, 1 FROM projects WHERE id = ?").bind(k.holder, k.id));
       }
@@ -692,10 +693,10 @@ export const goalsTools: Record<string, ToolDef> = {
       "started=false で進行中を取り消す。返り値に kata (この仕事の型) と files (上のゴールの資料) が付くことがある。",
     schema: z.object({
       id: z.string().min(1).describe("Task (goal) id"),
-      agent: z.string().max(40).optional().describe("AIの名前 (例: Claude Code / Codex / claude.ai)。画面に「本人の名前 (Claude Code)」のように出る。省略時は AI"),
+      agent: z.string().max(40).optional().describe("動かしている AI の名前 (Claude / Codex / Gemini / ChatGPT / Cursor / Antigravity)。画面にはその AI のロゴで出る。別の AI に振ったときは、振った先の名前を書く。省略すると、つないだアプリから決める"),
       started: z.boolean().optional().describe("false で進行中を取り消す (既定 true)"),
     }),
-    handler: async (args, env, wsId, auth) => {
+    handler: async (args, env, wsId, auth, ctx) => {
       await assertGoalInScope(env, auth, args.id);
       await assertCanEdit(env, wsId, auth, args.id);
       if (args.started === false) {
@@ -705,7 +706,7 @@ export const goalsTools: Record<string, ToolDef> = {
         if (!res.meta.changes) throw new Error(`task not found: ${args.id}`);
       } else {
         const who = await resolveCreator(env, wsId, auth.actor);
-        const via = (args.agent ?? "").trim() || "AI";
+        const via = startedVia(args.agent, ctx?.client);
         await env.DB.prepare(
           `UPDATE projects SET started_at = ?, started_by = ?, started_by_name = ?, started_via = ?, ${CLEAR_STALL_SET}
             WHERE id = ? AND workspace_id = ? AND status = 'active' AND started_at IS NULL

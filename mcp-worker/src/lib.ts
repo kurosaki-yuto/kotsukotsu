@@ -3,6 +3,7 @@ import { type ZodType } from "zod";
 import { resolveMentionedMembers } from "../../app/lib/server/mentions";
 import { parseTemplateRow, templateReadableSql, templateReadableBinds, type TemplateRow, type TemplateViewer } from "../../app/lib/server/templateCore";
 import { safeEqual } from "../../app/lib/server/compare";
+import { aiNameOf } from "../../app/lib/aiName";
 import { Env } from "./env";
 
 export async function clearStartedOnParent(env: Env, wsId: string, parentId: string | null): Promise<void> {
@@ -234,6 +235,16 @@ export type McpAuth = {
   scopeRoots: string[] | null;
   actor: { userId: string; name: string; email: string | null; role: string } | null;
 };
+
+/**
+ * 進行中の印に残す AI の名前 (started_via)。AI が名乗った文字はそのまま残す (会話の目印にしている人がいる)。
+ * 名乗らなかった・「AI」とだけ書いたときは、つないだアプリの名前から決める。どちらでも分からなければ "AI"。
+ * client は要求の User-Agent (claude-code/2.1.358 など)。1人が Claude と Codex を同時に使うので、前回の接続からは推測しない
+ */
+export function startedVia(agent: string | undefined, client: string | null | undefined): string {
+  const said = (agent ?? "").trim();
+  return said && !/^ai$/i.test(said) ? said : aiNameOf(client) || "AI";
+}
 
 export type Membership = { workspace_id: string; user_id: string; role: string; scope_goal_id: string | null; name: string | null; email: string | null };
 
@@ -542,8 +553,8 @@ export function rpcResult(id: unknown, result: unknown) {
   return { jsonrpc: "2.0", id, result };
 }
 
-/** workspaceGiven: 呼び出しで workspace を明示したか (list_my_tasks / list_my_turn は、明示が無ければ所属する全ワークスペースから集める) */
-export type ToolCtx = { workspaceGiven: boolean };
+/** client: 呼び出したアプリ (要求の User-Agent)。workspaceGiven: 呼び出しで workspace を明示したか (list_my_tasks / list_my_turn は、明示が無ければ所属する全ワークスペースから集める) */
+export type ToolCtx = { workspaceGiven: boolean; client?: string | null };
 // args はツールごとに zod で検査したあとの値。型は各ツールの schema が持つので、ここは any でよい
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ToolHandler = (args: any, env: Env, wsId: string, auth: McpAuth, ctx?: ToolCtx) => Promise<unknown>;
