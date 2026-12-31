@@ -4,6 +4,8 @@ import { applyTemplate, snapshotGoalTree, parseTemplateRow, normalizeInputs, nor
 import { ToolDef, assertAdmin, assertCanEdit, assertGoalInScope, assertTemplateManager, findTemplate, templateViewerOf, goalInScope, nowIso, recordRecipients, resolveWho, uid, decodeBase64, safeFileName, MAX_FILE_BYTES, type McpAuth } from "../lib";
 import { safeContentType } from "../../../app/lib/server/filesCore";
 import { isAncestorOfAny } from "../../../app/lib/server/resourcesCore";
+import { deadlineProblem, realDay } from "../../../app/lib/server/qualityCore";
+import { workspaceToday } from "../today";
 import type { Env } from "../env";
 import { playbooksForTemplate, templateIdForGoal } from "../kata";
 
@@ -404,7 +406,7 @@ export const templatesTools: Record<string, ToolDef> = {
       member: z.string().min(1).describe("担当者。名前・メール・member id のどれでも"),
       parentId: z.string().min(1).describe("置き場所の親ゴール id"),
       values: z.record(z.string(), z.string()).optional().describe("入力値 {ラベル: 値}"),
-      deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("新しいゴールの期日 YYYY-MM-DD"),
+      deadline: z.string().nullish().describe("必須。新しいゴールの期限 (YYYY-MM-DD)。空・過ぎた日付・実在しない日付では何も作られず、理由が返る"),
     }),
     handler: async (args, env, wsId, auth) => {
       const t = await findTemplate(env, wsId, args.template, auth);
@@ -422,6 +424,8 @@ export const templatesTools: Record<string, ToolDef> = {
       const values = normalizeValues(args.values ?? {}, t.inputs);
       const missing = missingRequiredInputs(t.inputs, values);
       if (missing.length) return { ok: false, missing_inputs: missing, inputs: t.inputs, note: "必須の入力が空です。本人に聞いて values に入れてから呼び直してください" };
+      const dp = deadlineProblem(args.deadline, (await workspaceToday(env.DB, wsId)).date);
+      if (dp) throw new Error(dp);
       const now = nowIso();
       const { rootId, created } = await applyTemplate(env.DB, wsId, t, {
         parentId: args.parentId,
@@ -430,7 +434,7 @@ export const templatesTools: Record<string, ToolDef> = {
         values,
         creatorUserId: auth.actor?.userId ?? null,
         creatorName: auth.actor?.name ?? null,
-        deadline: args.deadline ?? null,
+        deadline: realDay(args.deadline),
         now,
       });
       // 担当者本人に通知 (target_email 付きなので他の人には出ない)

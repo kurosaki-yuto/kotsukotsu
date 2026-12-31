@@ -66,7 +66,8 @@ const call = async (who, name, args = {}) => {
   const text = r.result.content[0].text;
   return r.result.isError ? { error: text } : JSON.parse(text);
 };
-const T = (text, o = {}) => ({ text, completion_criteria: "見積書.pdf を送り、返事をもらう", current_state: "2027-02-05時点。未着手。\n\nボール: こちら。", closes: "1", ...o });
+const day = (n) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date(Date.now() + n * 86400000));
+const T = (text, o = {}) => ({ deadline: day(30), text, completion_criteria: "見積書.pdf を送り、返事をもらう", current_state: "2027-02-05時点。未着手。\n\nボール: こちら。", closes: "1", ...o });
 const kids = async (p) => all("SELECT * FROM projects WHERE parent_goal_id = ? ORDER BY order_idx", p);
 
 // ---- 接続時の説明 ----
@@ -103,11 +104,11 @@ ok("範囲: 他社の目標は goalId でも開けない", !!(await call("boss",
 
 // ---- add_subtasks ----
 let r = await call("boss", "add_subtasks", { goalId: "top", state_note: "2027-02-05時点。あと537万円。一番効くのは西山製作所。\n\nボール: こちら。", tasks: [
-  T("西山製作所に見積を出す", { assignee: "森 一郎さん", deadline: "2027-02-26" }), T("確認のメールを作る", { start: true }), T("みなと保育園の見積", { closes: "契約書.pdf が3件" })] });
+  T("西山製作所に見積を出す", { assignee: "森 一郎さん", deadline: day(7) }), T("確認のメールを作る", { start: true }), T("みなと保育園の見積", { closes: "契約書.pdf が3件" })] });
 ok("追加: 3本とも返る", r.tasks?.length === 3, JSON.stringify(r));
 let k = await kids("top");
 const nishi = k.find((x) => x.name === "西山製作所に見積を出す"), mail = k.find((x) => x.name === "確認のメールを作る");
-ok("追加: 並びは効く順で、期限が入る", nishi?.deadline === "2027-02-26" && nishi.order_idx < mail.order_idx);
+ok("追加: 並びは効く順で、期限が入る", nishi?.deadline === day(7) && nishi.order_idx < mail.order_idx);
 ok("追加: 同じ名前の未完了タスクは増えず、既にある id が返る", r.tasks[2].already === true && r.tasks[2].id === "kid" && k.length === 3);
 ok("担当: 頼んだ人だけに付く", (await all("SELECT member_id FROM goal_members WHERE goal_id = ?", nishi.id)).map((x) => x.member_id).join() === "m-mori");
 ok("担当: 書かなければ本人に付く", (await all("SELECT member_id FROM goal_members WHERE goal_id = ?", mail.id)).map((x) => x.member_id).join() === "m-boss");
@@ -126,6 +127,9 @@ for (const [name, tasks, word, n] of [
   ["同じ名前が2本", [T("良いタスク"), T("良いタスク ")], "2本あります"],
   ["名前が空白", [T("  ")], "空です"],
   ["無い日付", [T("良いタスク", { deadline: "2027-02-30" })], "deadline"],
+  ["期限が無い1本", [T("良いタスク"), T("期限なし", { deadline: undefined })], "2本目"],
+  ["期限が空白", [T("期限なし", { deadline: " " })], "期限が空です"],
+  ["過ぎた期限", [T("良いタスク", { deadline: day(-1) })], "もう過ぎています"],
   ["居ない人", [T("良いタスク", { assignee: "山本" })], "見つかりません"],
 ]) {
   const e = await call("boss", "add_subtasks", { goalId: "top", state_note: n ?? NOTE, tasks });
@@ -150,7 +154,7 @@ ok("権限: 編集できる担当は足せて、人にも頼める", r.tasks?.le
 
 // ---- 途中の失敗・再送・同時 ----
 await goal("g2", "再送の目標", "wa", { idx: 6 });
-const pack = { goalId: "g2", state_note: NOTE, tasks: [T("A", { assignee: "森田", deadline: "2027-03-01", start: true }), T("B")] };
+const pack = { goalId: "g2", state_note: NOTE, tasks: [T("A", { assignee: "森田", deadline: day(9), start: true }), T("B")] };
 const shot = async () => JSON.stringify([await kids("g2"), await one("SELECT current_state FROM projects WHERE id = 'g2'")]);
 const clean = await shot();
 const real = DB.batch;
@@ -159,7 +163,7 @@ ok("途中の失敗: 何も残らない", !!(await call("boss", "add_subtasks", 
 DB.batch = real;
 r = await call("boss", "add_subtasks", pack);
 k = await kids("g2");
-ok("再送: 担当・期限・進行中まで入る", k.length === 2 && k[0].deadline === "2027-03-01" && !!k[0].started_at && (await one("SELECT member_id FROM goal_members WHERE goal_id = ?", k[0].id)).member_id === "m-mori2");
+ok("再送: 担当・期限・進行中まで入る", k.length === 2 && k[0].deadline === day(9) && !!k[0].started_at && (await one("SELECT member_id FROM goal_members WHERE goal_id = ?", k[0].id)).member_id === "m-mori2");
 const after = await shot();
 r = await call("boss", "add_subtasks", pack);
 ok("再送: もう一度来ても、タスクも現状のメモも増えない", (await shot()) === after && r.tasks.every((x) => x.already && x.id), JSON.stringify(r));
@@ -207,7 +211,77 @@ ok("型: 今すぐ始める物に、型の注意点が付く", r.tasks[0].kata?.
 ok("一覧: 全角の英字でも探せる", (await goal("abc", "ＡＢＣ商事の見積", "wa", { idx: 9 }), (await call("boss", "list_goals", { query: "ＡＢＣ商事" })).map((x) => x.id).join()) === "abc");
 ok("一覧: 完了した目標を goalId で指しても、その目標は返る", (await call("boss", "list_goals", { goalId: "fin" })).map((x) => x.id).join() === "fin");
 
+// ---- 期限と完了の基準 (1本ずつ足す・目標を作る・型を振る・始める) ----
+await goal("d", "期限の目標", "wa", { idx: 10 });
+const ST = "2027-02-05時点。未着手。\n\nボール: こちら。", DONE_WHEN = "見積書.pdf を送り、返事をもらう";
+const count = async () => (await one("SELECT COUNT(*) AS n FROM projects")).n;
+const makers = {
+  add_subtask: (o) => ({ goalId: "d", text: "1本足す", completion_criteria: DONE_WHEN, current_state: ST, closes: "1", ...o }),
+  create_goal: (o) => ({ parentId: "d", name: "目標を作る", completion_criteria: DONE_WHEN, current_state: ST, closes: "1", ...o }),
+  apply_template: (o) => ({ template: "tp", member: "m-mori", parentId: "d", ...o }),
+};
+await exec("UPDATE templates SET tasks = ? WHERE id = 'tp'", JSON.stringify([{ text: "雛形を開く", completion_criteria: DONE_WHEN, children: [{ text: "金額を入れる" }] }]));
+for (const [tool, args] of Object.entries(makers)) {
+  const n = await count();
+  for (const [why, deadline, word] of [["無い", undefined, "期限が空です"], ["null", null, "期限が空です"], ["空白", " ", "期限が空です"], ["過ぎた日", day(-1), "もう過ぎています"], ["無い日付", "2027-02-30", "実在する日付"], ["言葉", "来週金曜", "実在する日付"]]) {
+    const e = await call("boss", tool, args({ deadline }));
+    ok(`期限: ${tool} は、${why}なら理由を返して何も作らない`, !!e.error?.includes(word) && (await count()) === n, JSON.stringify(e).slice(0, 200));
+  }
+  const made = await call("boss", tool, args({ deadline: day(0) }));
+  const id = made.goal?.id ?? made.id;
+  ok(`期限: ${tool} は、今日の日付なら作れて期限が入る`, (await one("SELECT deadline FROM projects WHERE id = ?", id))?.deadline === day(0), JSON.stringify(made).slice(0, 200));
+  if (tool === "apply_template") {
+    const tree = await all("WITH RECURSIVE t(id) AS (SELECT ? UNION ALL SELECT p.id FROM projects p JOIN t ON p.parent_goal_id = t.id) SELECT deadline FROM projects WHERE id IN (SELECT id FROM t)", id);
+    ok("期限: 型は新しいゴールにだけ入り、子は始めるときに埋める", tree.length === 3 && tree.filter((x) => x.deadline).length === 1, JSON.stringify(tree));
+  }
+}
+r = await call("boss", "create_goal", makers.create_goal({ name: "顧客の箱", no_deadline: "顧客の箱" }));
+ok("期限: 終わりの日が無い箱だけ、理由つきで期限なしにできて理由が残る", !r.deadline && r.current_state?.endsWith("期限なし: 顧客の箱"), JSON.stringify(r).slice(0, 200));
+const box = r.id;
+const boxAsks = async () => "missing" in (await call("boss", "start_task", { id: box }));
+const boxState = async () => (await one("SELECT current_state FROM projects WHERE id = ?", box)).current_state;
+ok("期限: 期限なしと決めた箱を始めても、期限を入れろと言わない", !(await boxAsks()));
+await call("boss", "update_goal", { id: box, current_state: "2027-02-06時点。電話した。\n\nボール: 先方。", confirmed: true });
+ok("期限: 箱の現状を書き直しても、期限なしの印は残る", (await boxState()).endsWith("電話した。\n\nボール: 先方。\n\n期限なし: 顧客の箱") && !(await boxAsks()), await boxState());
+await call("boss", "add_subtask", makers.add_subtask({ goalId: box, text: "箱の中の仕事", deadline: day(2) }));
+const inBox = (await kids(box))[0].id;
+await call("boss", "complete_subtask", { id: inBox, completed: true, current_state: "見積書.pdf を2/6に送り、返事をもらった", parent_current_state: "2027-02-07時点。見積を送った。\n\nボール: 先方。" });
+ok("期限: 中の仕事を終えて親の現状が書き直されても、印は残り、二重にもならない", (await boxState()).split("期限なし").length === 2 && (await boxState()).includes("見積を送った") && !(await boxAsks()), await boxState());
+await exec("UPDATE projects SET current_state = '2027-02-07時点。\nボール: 先方\n期限なし：顧客の箱' WHERE id = ?", box);
+ok("期限: 全角のコロンでも印と読む", !(await boxAsks()));
+await call("boss", "complete_subtask", { id: box, completed: true, current_state: "契約が終わり、資料を片付けた", parent_current_state: ST });
+await call("boss", "complete_subtask", { id: box, completed: false });
+ok("期限: 箱を終えて、また開いても、印は残る", !(await boxAsks()) && (await boxState()).includes("資料を片付けた"), await boxState());
+for (const [v, word] of [["  ", "期限が空です"], [null, "期限が空です"], ["未定です", "どれかにしてください"], ["決めていない", "どれかにしてください"], ["顧客", "どれかにしてください"]]) {
+  r = await call("boss", "create_goal", makers.create_goal({ name: "種類が違う", no_deadline: v }));
+  ok(`期限: no_deadline が「${v}」なら作れない`, !!r.error?.includes(word), JSON.stringify(r).slice(0, 200));
+}
+for (const v of ["顧客の箱", "事業の箱", "ずっと続く仕事"]) ok(`期限: no_deadline が「${v}」なら作れる`, !!(await call("boss", "create_goal", makers.create_goal({ name: `箱 ${v}`, no_deadline: v }))).id);
+r = await call("boss", "create_goal", makers.create_goal({ name: "両方", deadline: day(3), no_deadline: "顧客の箱" }));
+ok("期限: 期限と理由の両方が来たら、期限を取る", r.deadline === day(3) && !r.current_state.includes("期限なし"));
+// 東京と日付が違う場所を選ぶ。1日のどの時刻に流しても、進んだ島か遅れた島のどちらかは必ず違う
+const dayAt = (timeZone) => new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date());
+const far = dayAt("Pacific/Kiritimati") !== day(0) ? "Pacific/Kiritimati" : "Pacific/Niue";
+await exec("UPDATE workspaces SET timezone = ? WHERE id = 'wa'", far);
+r = await call("boss", "add_subtask", makers.add_subtask({ text: "時差", deadline: far.endsWith("Niue") ? dayAt(far) : day(0) }));
+ok(`期限: 過ぎたかどうかは、その会社の時刻で見る (${far})`, dayAt(far) !== day(0) && (far.endsWith("Niue") ? !!r.id : !!r.error?.includes("もう過ぎています")), JSON.stringify(r).slice(0, 200));
+await exec("UPDATE workspaces SET timezone = 'Asia/Tokyo' WHERE id = 'wa'");
+r = await call("boss", "add_subtask", makers.add_subtask({ text: "長い基準", deadline: day(5), completion_criteria: "見積書.pdf を送った。返事をもらった。", current_state: "2027-02-05時点。ボール: こちら。" }));
+ok("書式: 1本ずつ足しても、基準も現状も1文1行に分かれる", r.completion_criteria === "見積書.pdf を送った。\n返事をもらった。" && r.current_state === "2027-02-05時点。\nボール: こちら。", JSON.stringify([r.completion_criteria, r.current_state]));
+await goal("bare", "前からある、空のタスク", "wa", { parent: "d", idx: 20, crit: null });
+r = await call("boss", "start_task", { id: "bare" });
+ok("始める: 期限も基準も空なら、両方が返る。進行中にはなる", r.missing?.join() === "deadline,completion_criteria" && !!r.missing_note && !!r.started_at, JSON.stringify(r).slice(0, 300));
+await call("boss", "update_goal", { id: "bare", deadline: day(4), completion_criteria: DONE_WHEN });
+r = await call("boss", "start_task", { id: "bare" });
+ok("始める: 確認なしで埋められ、埋めたら出ない", r.deadline === day(4) && r.completion_criteria === DONE_WHEN && !("missing" in r), JSON.stringify(r).slice(0, 300));
+await goal("same", "同じ名前", "wa", { parent: "d", idx: 22 });
+r = await call("boss", "add_subtasks", { goalId: "d", tasks: [T("同じ名前")] });
+ok("期限: 前からある同じ名前のタスクの期限が空なら、入れるように返る", r.tasks[0].already && r.tasks[0].note.includes("期限が空"), JSON.stringify(r).slice(0, 300));
+await goal("bare2", "取り消すタスク", "wa", { parent: "d", idx: 21 });
+ok("始める: 取り消しと、子を持つ箱と、終わった物には出ない", !("missing" in (await call("boss", "start_task", { id: "bare2", started: false }))) && !("missing" in (await call("boss", "start_task", { id: "d" }))) && !("missing" in (await call("boss", "start_task", { id: "fin" }))));
+
 // ---- 量 ----
+await exec("UPDATE projects SET status = 'archived' WHERE parent_goal_id = 'd'"); // 期限の試験で作った分。40件を超えると名前だけの表示に変わる
 await exec("UPDATE projects SET current_state = ? WHERE id = 'side'", "2027-02-01時点。" + "長い現状。".repeat(5000));
 let raw = JSON.stringify(await call("boss", "list_goals"));
 ok(`量: 現状がとても長くても1回は 4万字まで (今 ${raw.length}字)`, raw.length < 40000 && raw.includes("続きは get_goal"));

@@ -2,6 +2,7 @@
 //
 // 必ず「目標 → 完了の基準 → 現状 → その差がタスク」になるようにする:
 // - AI が書く完了の基準・現状は、甘ければ受け付けずに理由を返す (MCP だけ。画面の手入力は止めない)
+// - AI がタスクを作るときは期限も要る (2026-12-30 黒崎。それまで AI が足した12月の574件のうち531件が期限なしだった)
 // - タスクを足すときは、親の完了の基準のどの行を埋めるタスクか (closes) を持たせる
 // - タスクを終えるときは、親の現状も同じ呼び出しで書き直させる (タスクが動いたのに現状が古いまま、を作らない)
 // - 既にある完了の基準・現状を update_goal で書き換えるときは、保存せずに変更前後を返し、
@@ -57,6 +58,35 @@ export function criteriaProblem(text: string | null | undefined): string | null 
     return `完了の基準が「検討する」「対応する」「確認する」のような、終わったか判定できない言い方で終わっています: ${vague.slice(0, 3).map((l) => `「${l.slice(0, 40)}」`).join(" ")}。何ができた状態か (何がどこにあるか・何件か・誰のOKが出たか) で書いてください。${CRITERIA_EXAMPLE}`;
   }
   return null;
+}
+
+/** 作るときの期限が無い・日付でない・もう過ぎていれば、AI に返す日本語の理由。通るなら null。today はワークスペースの今日 (YYYY-MM-DD)。 */
+export function deadlineProblem(raw: string | null | undefined, today: string): string | null {
+  const t = (raw ?? "").trim();
+  if (!t) return `期限が空です。deadline に YYYY-MM-DD で入れてください。先方と約束した日があればその日、無ければ上の目標の期限から逆算した日にします。今日は ${today}。完了の基準の文に日付を書いても、期限には入りません`;
+  const day = realDay(t);
+  if (!day) return `deadline は YYYY-MM-DD の実在する日付にしてください (受け取った値: ${t.slice(0, 40)})`;
+  if (day < today) return `deadline がもう過ぎています (${day}、今日は ${today})。これから終わらせる日を入れてください`;
+  return null;
+}
+
+// 期限なしで作れるもの。自由な文で理由を受けると「未定です」「決めていない」の言い換えが尽きないので、選ばせる
+export const NO_DEADLINE_KINDS = ["顧客の箱", "事業の箱", "ずっと続く仕事"] as const;
+
+// create_goal の no_deadline が現状に残す行。期限なしと決めた箱の印
+const NO_DEADLINE_LINE = /^期限なし[:：] ?.+$/m;
+export const hasNoDeadlineNote = (state: string | null | undefined): boolean => NO_DEADLINE_LINE.test(state ?? "");
+
+/** 現状を書き直すとき、前の現状にあった「期限なし: 理由」の行が抜けていたら足して返す (抜けると、箱に期限を求めてしまう)。 */
+export function keepNoDeadlineNote(before: string | null | undefined, after: string): string {
+  const line = NO_DEADLINE_LINE.exec(before ?? "")?.[0];
+  return line && !hasNoDeadlineNote(after) ? `${after}\n\n${line}` : after;
+}
+
+/** YYYY-MM-DD (後ろに時刻が付いていてもよい) を実在する日付だけ返す。それ以外は null。 */
+export function realDay(raw: string): string | null {
+  const day = /^(\d{4}-\d{2}-\d{2})(T.*)?$/.exec(raw.trim())?.[1];
+  return day && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day ? day : null;
 }
 
 /** 現状が甘ければ、AI に返す日本語の理由。通るなら null。 */

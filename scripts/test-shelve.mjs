@@ -156,10 +156,10 @@ await back("期限を付ける", await fresh("b3"), () => call("tok-boss", "upda
 await back("コメント", await fresh("b4"), () => call("tok-boss", "send_chat", { goalId: "b4", body: "見ます" }));
 await back("手順を足す", await fresh("b5"), () => call("tok-boss", "add_steps", { taskId: "b5", steps: ["読む"] }));
 await back("今日に入れる", await fresh("b6"), () => call("tok-boss", "set_today", { id: "b6", date: day(0) }));
-await back("子を足す", await fresh("b7", { state: "2026-12-01時点。ボール: こちら" }), () => call("tok-boss", "add_subtask", { goalId: "b7", text: "子", closes: "1", completion_criteria: CRIT, current_state: "2026-12-30時点。未着手。\nボール: こちら" }));
-await back("同じ名前を add_subtasks で足す (足さずに戻す)", await fresh("b8"), async () => { await exec("UPDATE projects SET current_state = '2026-12-01時点。\nボール: こちら' WHERE id = 'box'"); return call("tok-boss", "add_subtasks", { goalId: "box", tasks: [{ text: "b8", closes: "1", completion_criteria: CRIT, current_state: "2026-12-30時点。未着手。\nボール: こちら" }] }); });
+await back("子を足す", await fresh("b7", { state: "2026-12-01時点。ボール: こちら" }), () => call("tok-boss", "add_subtask", { goalId: "b7", text: "子", closes: "1", deadline: day(9), completion_criteria: CRIT, current_state: "2026-12-30時点。未着手。\nボール: こちら" }));
+await back("同じ名前を add_subtasks で足す (足さずに戻す)", await fresh("b8"), async () => { await exec("UPDATE projects SET current_state = '2026-12-01時点。\nボール: こちら' WHERE id = 'box'"); return call("tok-boss", "add_subtasks", { goalId: "box", tasks: [{ text: "b8", closes: "1", deadline: day(9), completion_criteria: CRIT, current_state: "2026-12-30時点。未着手。\nボール: こちら" }] }); });
 check("  同じ名前は増えていない", (await all("SELECT id FROM projects WHERE name = 'b8'")).length === 1);
-await back("同じ名前を add_subtask で足す (足さずに戻す)", await fresh("b8b"), () => call("tok-boss", "add_subtask", { goalId: "box", text: "b8b", closes: "1", completion_criteria: CRIT, current_state: "2026-12-30時点。未着手。\nボール: こちら" }));
+await back("同じ名前を add_subtask で足す (足さずに戻す)", await fresh("b8b"), () => call("tok-boss", "add_subtask", { goalId: "box", text: "b8b", closes: "1", deadline: day(9), completion_criteria: CRIT, current_state: "2026-12-30時点。未着手。\nボール: こちら" }));
 check("  同じ名前は増えていない (add_subtask)", (await all("SELECT id FROM projects WHERE name = 'b8b'")).length === 1);
 await back("画面の「一覧に戻す」", await fresh("b9"), () => app.unshelve("b9", "wa"));
 await back("画面で名前を変える", await fresh("b10"), () => app.updateGoal("b10", { name: "新しい名前" }, "wa"));

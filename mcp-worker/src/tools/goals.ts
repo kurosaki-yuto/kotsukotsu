@@ -7,7 +7,8 @@ import { COMPLETION_CRITERIA_DOC, CURRENT_STATE_DOC } from "../instructions";
 import { CLEAR_STALL_SET } from "../../../app/lib/stall";
 import { TOUCH_SQL, UNSHELVE_SET, unshelveIfChanged } from "../../../app/lib/shelve";
 import { inheritedResources, FILES_NOTE } from "../../../app/lib/server/resourcesCore";
-import { criteriaProblem, stateProblem, resultProblem, matchCriteriaLine, numberedCriteria, CONFIRM_NOTE } from "../../../app/lib/server/qualityCore";
+import { criteriaProblem, stateProblem, deadlineProblem, hasNoDeadlineNote, NO_DEADLINE_KINDS, keepNoDeadlineNote, realDay, resultProblem, matchCriteriaLine, numberedCriteria, CONFIRM_NOTE } from "../../../app/lib/server/qualityCore";
+import { workspaceToday } from "../today";
 import type { Env } from "../env";
 import { type McpAuth, GOAL_LIST_COLUMNS, SUBTREE_CTE, ToolDef, templateViewerOf, canEditGoal, assertCanEdit, assertGoalInScope, assignCreatorAsHolder, clearStartedOnParent, formatFieldText, goalInScope, inheritAssigneeFromAncestors, memberIdForUser, nowIso, parentStateNote, recordRecipients, resolveCreator, startedVia, taskProgress, uid } from "../lib";
 
@@ -45,12 +46,15 @@ function assertTextLen(fields: Record<string, unknown>) {
 
 // 期限。実在する YYYY-MM-DD だけを受ける (「来週金曜」のような期日は画面の期日欄に出ない)
 function parseDay(raw: string): string {
-  const day = /^(\d{4}-\d{2}-\d{2})(T.*)?$/.exec(raw)?.[1];
-  if (!day || Number.isNaN(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) {
-    throw new Error(`deadline は YYYY-MM-DD の実在する日付にしてください (受け取った値: ${raw.slice(0, 40)})`);
-  }
+  const day = realDay(raw);
+  if (!day) throw new Error(`deadline は YYYY-MM-DD の実在する日付にしてください (受け取った値: ${raw.slice(0, 40)})`);
   return day;
 }
+
+const MISSING_NOTE =
+  "このタスクは missing の項目が空。手を動かす前に update_goal で入れる。deadline は約束した日、無ければ上の目標の期限から逆算した日。" +
+  "顧客や事業の箱のように終わりの日が無いものは、期限を入れずに、現状へ「期限なし: 顧客の箱」のような1行を足す。" +
+  "completion_criteria は他人が○×を付けられる形。空の欄に入れるだけなら確認は要らない。入れた内容は本人に一言伝える";
 
 type StepRow = { id: string; text: string; order_idx: number; done_at: string | null };
 async function listTaskSteps(env: { DB: D1Database }, wsId: string, taskId: string): Promise<StepRow[]> {
@@ -204,6 +208,8 @@ export const goalsTools: Record<string, ToolDef> = {
       completion_criteria: z.string().optional().describe(`${COMPLETION_CRITERIA_DOC}\n必須。`),
       current_state: z.string().optional().describe(`${CURRENT_STATE_DOC}\n必須。`),
       closes: z.string().optional().describe("parentId を渡すとき必須。親の完了の基準のどの行を満たすためのゴールか (行番号か、その行の文の一部)"),
+      deadline: z.string().nullish().describe("期限 (YYYY-MM-DD)。no_deadline が無いとき必須。空・過ぎた日付・実在しない日付は保存されず、理由が返る"),
+      no_deadline: z.string().nullish().describe("終わりの日が無いゴールだけ、期限の代わりに渡す種類。「顧客の箱」「事業の箱」「ずっと続く仕事」のどれか。現状の最後に「期限なし: 種類」と残る"),
     }),
     handler: async (args, env, wsId, auth) => {
       // 目標 → 完了の基準 → 現状 → 差がタスク。甘い基準・現状は受け付けない (qualityCore)
@@ -211,6 +217,15 @@ export const goalsTools: Record<string, ToolDef> = {
       if (cp) throw new Error(cp);
       const sp = stateProblem(args.current_state);
       if (sp) throw new Error(sp);
+      const noDeadline = args.deadline?.trim() ? "" : (args.no_deadline ?? "").trim();
+      if (noDeadline && !(NO_DEADLINE_KINDS as readonly string[]).includes(noDeadline)) {
+        throw new Error(`no_deadline は ${NO_DEADLINE_KINDS.map((k) => `「${k}」`).join("")} のどれかにしてください (受け取った値: ${noDeadline.slice(0, 40)})。どれでもなければ deadline に YYYY-MM-DD を入れてください`);
+      }
+      if (!noDeadline) {
+        const dp = deadlineProblem(args.deadline, (await workspaceToday(env.DB, wsId)).date);
+        if (dp) throw new Error(`${dp}。終わりの日が無いものだけ、no_deadline に${NO_DEADLINE_KINDS.map((k) => `「${k}」`).join("")}のどれかを渡せば期限なしで作れます`);
+      }
+      const state = formatFieldText(args.current_state) + (noDeadline ? `\n\n期限なし: ${noDeadline}` : "");
       // a scoped session may only create inside its subtrees — default to the
       // scope root when there is exactly one, otherwise the caller must pick
       const parentId: string | null =
@@ -219,7 +234,7 @@ export const goalsTools: Record<string, ToolDef> = {
       if (auth.scopeRoots && !parentId) {
         throw new Error("parentId is required: 複数のゴールにアサインされているため、どのゴール配下に作成するか parentId で指定してください");
       }
-      assertTextLen({ name: args.name, completion_criteria: args.completion_criteria, current_state: args.current_state });
+      assertTextLen({ name: args.name, completion_criteria: args.completion_criteria, current_state: state });
       if (parentId) {
         await assertGoalInScope(env, auth, parentId);
         await assertCanEdit(env, wsId, auth, parentId);
@@ -236,7 +251,7 @@ export const goalsTools: Record<string, ToolDef> = {
       // 完了の基準と現状は作成時に一緒に書けるようにしてある。後から update_goal で
       // 足す作りだと、その1回が飛ばされて基準が空のままのゴールが積み上がる。
       await env.DB.prepare(
-        "INSERT INTO projects (id, name, parent_goal_id, order_idx, created_at, status, workspace_id, completion_criteria, current_state, criteria_updated_at, state_updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)"
+        "INSERT INTO projects (id, name, parent_goal_id, order_idx, created_at, status, workspace_id, completion_criteria, current_state, criteria_updated_at, state_updated_at, deadline) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)"
       )
         .bind(
           id,
@@ -245,10 +260,11 @@ export const goalsTools: Record<string, ToolDef> = {
           orderIdx,
           created,
           wsId,
-          args.completion_criteria === undefined ? null : formatFieldText(args.completion_criteria),
-          args.current_state === undefined ? null : formatFieldText(args.current_state),
-          args.completion_criteria === undefined ? null : created,
-          args.current_state === undefined ? null : created
+          formatFieldText(args.completion_criteria),
+          state,
+          created,
+          created,
+          noDeadline ? null : parseDay(args.deadline)
         )
         .run();
       if (closesLine) await env.DB.prepare("UPDATE projects SET closes_criteria = ? WHERE id = ? AND workspace_id = ?").bind(closesLine, id, wsId).run();
@@ -302,9 +318,10 @@ export const goalsTools: Record<string, ToolDef> = {
       // 甘い完了の基準・現状は受け付けない。既にある完了の基準の書き換えは、本人の「はい」まで反映しない
       if (args.completion_criteria !== undefined) { const p = criteriaProblem(args.completion_criteria); if (p) throw new Error(p); }
       if (args.current_state !== undefined) { const p = stateProblem(args.current_state); if (p) throw new Error(p); }
-      const before = await env.DB.prepare("SELECT completion_criteria, current_state FROM projects WHERE id = ? AND workspace_id = ?").bind(args.id, wsId)
-        .first<{ completion_criteria: string | null; current_state: string | null }>();
+      const before = await env.DB.prepare("SELECT completion_criteria, current_state, deadline FROM projects WHERE id = ? AND workspace_id = ?").bind(args.id, wsId)
+        .first<{ completion_criteria: string | null; current_state: string | null; deadline: string | null }>();
       if (!before) throw new Error(`goal not found: ${args.id}`);
+      if (args.current_state !== undefined && !(args.deadline ?? before.deadline)) args.current_state = keepNoDeadlineNote(before.current_state, args.current_state);
       // 既にある完了の基準・現状を書き換えるときは、本人に会話で確かめてから (confirmed: true) 保存する
       const changes: Record<string, { before: string; after: string }> = {};
       if (args.completion_criteria !== undefined && before.completion_criteria?.trim() && args.completion_criteria !== before.completion_criteria) {
@@ -493,6 +510,7 @@ export const goalsTools: Record<string, ToolDef> = {
       ),
       current_state: z.string().optional().describe("必須。作る時点の現状 (何日時点か・分かっている前提・「ボール: 次に動く人」)。例: 「2026-11-02時点。未着手。先方の資料は受領済み。ボール: こちら」"),
       closes: z.string().optional().describe("必須。このタスクが埋める、親の完了の基準の行 (行番号か、その行の文の一部)"),
+      deadline: z.string().nullish().describe("必須。期限 (YYYY-MM-DD)。空・過ぎた日付・実在しない日付は保存されず、理由が返る"),
     }),
     handler: async (args, env, wsId, auth) => {
       await assertGoalInScope(env, auth, args.goalId);
@@ -507,13 +525,14 @@ export const goalsTools: Record<string, ToolDef> = {
       const closesLine = closesOrThrow(goal.completion_criteria, args.closes, args.goalId);
       { const p = criteriaProblem(args.completion_criteria); if (p) throw new Error(p); }
       { const p = stateProblem(args.current_state); if (p) throw new Error(p); }
+      { const p = deadlineProblem(args.deadline, (await workspaceToday(env.DB, wsId)).date); if (p) throw new Error(`${p}。この道具に deadline の欄が見えないときは、add_subtasks に1本だけ渡す`); }
       // 同じ名前のタスクが一覧からしまってあったら、二重に作らず戻す
       const kept = await env.DB.prepare("SELECT id FROM projects WHERE workspace_id = ? AND parent_goal_id = ? AND TRIM(name) = ? AND status = 'active' AND shelved_at IS NOT NULL LIMIT 1")
         .bind(wsId, args.goalId, args.text.trim()).first<{ id: string }>();
       if (kept) {
         await env.DB.prepare(TOUCH_SQL).bind(kept.id, wsId).run();
-        const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND workspace_id = ?").bind(kept.id, wsId).first();
-        return { ...(row as object), already: true, note: "前からあるタスク。長く動かず一覧からしまってあったので、新しく作らずに戻した。完了の基準・現状は前のまま。変えるなら update_goal、今から始めるなら start_task を呼ぶ" };
+        const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND workspace_id = ?").bind(kept.id, wsId).first<{ deadline: string | null }>();
+        return { ...(row as object), already: true, note: `前からあるタスク。長く動かず一覧からしまってあったので、新しく作らずに戻した。完了の基準・現状・期限は前のまま。${row?.deadline ? "" : "期限が空なので update_goal で入れる。"}変えるなら update_goal、今から始めるなら start_task を呼ぶ` };
       }
       const id = uid();
       const created = nowIso();
@@ -522,15 +541,15 @@ export const goalsTools: Record<string, ToolDef> = {
       ).bind(wsId, args.goalId).first<{ m: number }>();
       const orderIdx = (max?.m ?? -1) + 1;
       // 小タスクにも完了の基準・現状を持たせる (親だけに書くと、小タスクを開いた人や AI が「何ができたら終わりか」を読めない)
-      const criteria = args.completion_criteria?.trim() || null;
-      const state = args.current_state?.trim() || null;
+      const criteria = formatFieldText(args.completion_criteria);
+      const state = formatFieldText(args.current_state);
       await env.DB.prepare(
         `INSERT INTO projects (id, name, parent_goal_id, order_idx, created_at, status, workspace_id,
-                               completion_criteria, current_state, criteria_updated_at, state_updated_at, closes_criteria)
-         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`
+                               completion_criteria, current_state, criteria_updated_at, state_updated_at, closes_criteria, deadline)
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`
       )
         .bind(id, args.text.trim(), args.goalId, orderIdx, created, wsId,
-          criteria, state, criteria ? created : null, state ? created : null, closesLine)
+          criteria, state, created, created, closesLine, parseDay(args.deadline))
         .run();
 
       await clearStartedOnParent(env, wsId, args.goalId);
@@ -567,12 +586,12 @@ export const goalsTools: Record<string, ToolDef> = {
         current_state: z.string().describe("今の前提。何日時点かと「ボール: 次に動く人」を入れる"),
         closes: z.string().describe("埋める、目標の完了の基準の行 (行番号か、その行の文の一部)"),
         assignee: z.string().optional().describe("担当の名前 (メンバーの表示名。同じ名前の人がいるときはメールか id)。省略時は本人"),
-        deadline: z.string().optional().describe("期限 (YYYY-MM-DD)"),
+        deadline: z.string().nullish().describe("必須。期限 (YYYY-MM-DD)。空・過ぎた日付・実在しない日付は保存されず、理由が返る"),
         start: z.boolean().optional().describe("true で、AI が今すぐ始める物として進行中にする"),
       })).min(1).max(5).describe("効く順"),
     }),
     handler: async (args, env, wsId, auth, ctx) => {
-      type Item = { text: string; completion_criteria: string; current_state: string; closes: string; assignee?: string; deadline?: string; start?: boolean };
+      type Item = { text: string; completion_criteria: string; current_state: string; closes: string; assignee?: string; deadline?: string | null; start?: boolean };
       const items = args.tasks as Item[];
       await assertGoalInScope(env, auth, args.goalId);
       await assertCanEdit(env, wsId, auth, args.goalId);
@@ -591,6 +610,7 @@ export const goalsTools: Record<string, ToolDef> = {
       else if (note) check("state_note", () => { assertTextLen({ current_state: state }); return stateProblem(note); });
       const { results: members } = await env.DB.prepare("SELECT id, name, email FROM members WHERE workspace_id = ? AND is_ai = 0").bind(wsId).all<MemberRow>();
       const assignees: (MemberRow | null)[] = [];
+      const today = (await workspaceToday(env.DB, wsId)).date;
       items.forEach((k, n) => {
         const at = `${n + 1}本目「${k.text.slice(0, 30)}」`;
         if (!k.text.trim()) problems.push(`${n + 1}本目: タスク名が空です`);
@@ -598,7 +618,7 @@ export const goalsTools: Record<string, ToolDef> = {
         check(at, () => void closesOrThrow(goal.completion_criteria, k.closes, args.goalId));
         check(at, () => { assertTextLen({ completion_criteria: k.completion_criteria, current_state: k.current_state }); return criteriaProblem(k.completion_criteria); });
         check(at, () => stateProblem(k.current_state));
-        check(at, () => { if (k.deadline) parseDay(k.deadline); });
+        check(at, () => deadlineProblem(k.deadline, today));
         const m = k.assignee?.trim() ? findMember(members, k.assignee) : null;
         if (typeof m === "string") problems.push(`${at}: ${m}`);
         assignees.push(m && typeof m !== "string" ? m : null);
@@ -621,7 +641,7 @@ export const goalsTools: Record<string, ToolDef> = {
            SELECT ?, ?, ?, (SELECT COALESCE(MAX(order_idx), -1) + 1 FROM projects WHERE workspace_id = ? AND parent_goal_id = ?), ?, 'active', ?, ?, ?,
                   ?, ?, ?, ?, ?, ?, ?, ?, ?
             WHERE NOT EXISTS (SELECT 1 FROM projects WHERE workspace_id = ? AND parent_goal_id = ? AND TRIM(name) = ? AND status NOT IN ('done', 'archived'))`
-        ).bind(k.id, k.name, args.goalId, wsId, args.goalId, at, wsId, creator?.userId ?? null, k.deadline ? parseDay(k.deadline) : null,
+        ).bind(k.id, k.name, args.goalId, wsId, args.goalId, at, wsId, creator?.userId ?? null, parseDay(k.deadline!),
           formatFieldText(k.completion_criteria), formatFieldText(k.current_state), at, at, k.closesLine,
           k.start ? at : null, k.start ? creator?.userId ?? null : null, k.start ? creator?.name ?? null : null, k.start ? via : null,
           wsId, args.goalId, k.name));
@@ -642,12 +662,16 @@ export const goalsTools: Record<string, ToolDef> = {
       await env.DB.batch(sql);
       await clearStartedOnParent(env, wsId, args.goalId);
 
-      const { results: siblings } = await env.DB.prepare("SELECT id, name, status, completed_at FROM projects WHERE parent_goal_id = ? AND workspace_id = ? AND status != 'archived'").bind(args.goalId, wsId)
-        .all<{ id: string; name: string | null; status: string; completed_at: string | null }>();
+      const { results: siblings } = await env.DB.prepare("SELECT id, name, status, completed_at, deadline FROM projects WHERE parent_goal_id = ? AND workspace_id = ? AND status != 'archived'").bind(args.goalId, wsId)
+        .all<{ id: string; name: string | null; status: string; completed_at: string | null; deadline: string | null }>();
       const viewer = templateViewerOf(auth);
       const tasks = await Promise.all(rows.map(async (k, n) => {
         const added = siblings.some((s) => s.id === k.id);
-        if (!added) return { id: siblings.find((s) => s.status !== "done" && s.name?.trim() === k.name)?.id ?? null, text: k.name, already: true as const, note: "前からあるタスク。担当・期限・進行中は変えていない。今から始めるなら start_task を呼ぶ" };
+        if (!added) {
+          const old = siblings.find((s) => s.status !== "done" && s.name?.trim() === k.name);
+          return { id: old?.id ?? null, text: k.name, already: true as const, deadline: old?.deadline ?? null,
+            note: `前からあるタスク。担当・期限・進行中は変えていない。${old?.deadline ? "" : "期限が空なので update_goal で入れる。"}今から始めるなら start_task を呼ぶ` };
+        }
         const holder = k.holder ?? (await inheritAssigneeFromAncestors(env, wsId, k.id, args.goalId));
         const done = siblings.find((s) => s.status === "done" && s.name?.trim() === k.name);
         // 今すぐ始める物には、前例と近い型を1つずつ付ける (全文は get_goal / get_template で読める)。
@@ -713,7 +737,7 @@ export const goalsTools: Record<string, ToolDef> = {
               AND NOT EXISTS (SELECT 1 FROM projects c WHERE c.parent_goal_id = projects.id AND c.workspace_id = projects.workspace_id AND c.status = 'active')`
         ).bind(nowIso(), who?.userId ?? null, who?.name ?? null, via, args.id, wsId).run();
       }
-      const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND workspace_id = ?").bind(args.id, wsId).first<{ status: string; started_at: string | null; name: string | null; completion_criteria: string | null }>();
+      const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND workspace_id = ?").bind(args.id, wsId).first<{ status: string; started_at: string | null; name: string | null; completion_criteria: string | null; current_state: string | null; deadline: string | null }>();
       if (!row) throw new Error(`task not found: ${args.id}`);
       const hasKids = await env.DB.prepare("SELECT 1 AS x FROM projects WHERE parent_goal_id = ? AND workspace_id = ? AND status = 'active' LIMIT 1").bind(args.id, wsId).first();
       const note =
@@ -721,10 +745,13 @@ export const goalsTools: Record<string, ToolDef> = {
         : row.status !== "active" ? "完了済み (またはアーカイブ済み) のタスクなので進行中にしていない。開き直すなら complete_subtask で completed=false。"
         : hasKids ? "子を持つタスクなので進行中にしていない。進行中は一番下の小タスクにだけ付ける。今から手を付ける小タスク (list_subtasks で見る) に start_task する。"
         : "進行中。終わったら complete_subtask で完了にする。";
+      // 期限の欄ができる前のタスクや画面で足したタスクは、期限か完了の基準が空のことがある。始める今、埋めさせる
+      const missing = args.started !== false && row.status === "active" && !hasKids
+        ? [...(row.deadline?.trim() || hasNoDeadlineNote(row.current_state) ? [] : ["deadline"]), ...(row.completion_criteria?.trim() ? [] : ["completion_criteria"])] : [];
       // 始めるときに型を読ませる (取り消し・完了済みでは出さない)
       const kata = args.started !== false && row.status === "active" ? await kataForGoal(env.DB, wsId, { id: args.id, ...row }, env.AI, templateViewerOf(auth)) : null;
       const files = args.started !== false && row.status === "active" ? await inheritedResources(env.DB, wsId, args.id, 30) : [];
-      return { ...(row as object), note, ...(files.length ? { files, files_note: FILES_NOTE } : {}), ...(kata ? { kata, kata_note: kataNote(kata, "start") } : {}) };
+      return { ...(row as object), note, ...(missing.length ? { missing, missing_note: MISSING_NOTE } : {}), ...(files.length ? { files, files_note: FILES_NOTE } : {}), ...(kata ? { kata, kata_note: kataNote(kata, "start") } : {}) };
     },
   },
 
@@ -805,8 +832,8 @@ export const goalsTools: Record<string, ToolDef> = {
       await assertGoalInScope(env, auth, args.id);
       await assertCanEdit(env, wsId, auth, args.id);
       assertTextLen({ current_state: args.current_state, parent_current_state: args.parent_current_state });
-      const pre = await env.DB.prepare("SELECT parent_goal_id, status FROM projects WHERE id = ? AND workspace_id = ?").bind(args.id, wsId)
-        .first<{ parent_goal_id: string | null; status: string }>();
+      const pre = await env.DB.prepare("SELECT parent_goal_id, status, current_state, deadline FROM projects WHERE id = ? AND workspace_id = ?").bind(args.id, wsId)
+        .first<{ parent_goal_id: string | null; status: string; current_state: string | null; deadline: string | null }>();
       if (!pre) throw new Error(`subtask not found: ${args.id}`);
       if (args.completed) {
         { const p = resultProblem(args.current_state); if (p) throw new Error(p); }
@@ -837,11 +864,13 @@ export const goalsTools: Record<string, ToolDef> = {
       if (!res.meta.changes) throw new Error(`subtask not found (or archived): ${args.id}`);
       if (args.current_state?.trim()) {
         await env.DB.prepare("UPDATE projects SET current_state = ?, state_updated_at = ? WHERE id = ? AND workspace_id = ?")
-          .bind(args.current_state.trim(), nowIso(), args.id, wsId).run();
+          .bind(pre.deadline ? args.current_state.trim() : keepNoDeadlineNote(pre.current_state, args.current_state.trim()), nowIso(), args.id, wsId).run();
       }
       // 親の現状を同じ呼び出しで書き直し、本人に「これでいい？」を出す
       if (args.completed && pre.parent_goal_id && args.parent_current_state?.trim()) {
-        const ps = formatFieldText(args.parent_current_state);
+        const old = await env.DB.prepare("SELECT current_state, deadline FROM projects WHERE id = ? AND workspace_id = ?").bind(pre.parent_goal_id, wsId).first<{ current_state: string | null; deadline: string | null }>();
+        const written = formatFieldText(args.parent_current_state);
+        const ps = old?.deadline ? written : keepNoDeadlineNote(old?.current_state, written);
         const t = nowIso();
         await env.DB.prepare(`UPDATE projects SET current_state = ?, state_updated_at = ?, ${CLEAR_STALL_SET} WHERE id = ? AND workspace_id = ?`)
           .bind(ps, t, pre.parent_goal_id, wsId).run();
