@@ -232,7 +232,7 @@ export default function MembersPage() {
           <button
             type="button"
             className={`chip flex-none${ranking ? " active" : ""}`}
-            onClick={() => { setRanking((v) => !v); setSelectedId(null); }}
+            onClick={() => { setRanking((v) => !v); if (admin) setSelectedId(null); }}
           >
             <TrophyGlyph />
             ランキング
